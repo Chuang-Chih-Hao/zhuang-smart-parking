@@ -12,3 +12,9 @@ instance/
 .DS_Store
 firmware/config.py
 firmware/secrets.py
+
+*.sqlite
+*.sqlite-*
+*.dpapi
+偵測/
+*.log

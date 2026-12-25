@@ -1,0 +1,10 @@
+-r requirements.txt
+pytest
+pyserial==3.5
+mpremote==1.29.0
+pywin32
+pytesseract==0.3.13
+opencv-python
+numpy
+pillow
+cv2-enumerate-cameras==1.4.0
