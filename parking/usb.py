@@ -163,7 +163,7 @@ def install(app,ctl,protect,device_protect,payload):
                 count=db.query(Crossing).delete()
             else:
                 check(st.mode=='SIM','無效模式')
-                count=db.query(Visit).delete()
+                count=ctl.clear_sim_records(db,st)
             ctl.event(db,'RESET','管理員刪除進出紀錄 '+str(count)+' 筆')
         return jsonify(ok=True,count=count)
 

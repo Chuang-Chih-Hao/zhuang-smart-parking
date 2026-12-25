@@ -1,39 +1,40 @@
 <!doctype html>
-<html lang="zh-Hant">
+<html lang="zh-Hant" data-root="{{ request.script_root }}">
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="csrf-token" content="{{ csrf }}"><meta name="theme-color" content="#0a1325">
   <title>莊停車場 · 管理控制台</title>
-  <link rel="stylesheet" href="{{ url_for('static',filename='style.css') }}?usb=6">
-  <script src="{{ url_for('static',filename='app.js') }}?usb=6" defer></script>
+  <link rel="stylesheet" href="{{ url_for('static',filename='style.css') }}?usb=7">
+  <script src="{{ url_for('static',filename='app.js') }}?usb=7" defer></script>
 </head>
 <body>
 <div class="shell">
   <aside class="sidebar">
-    <a class="brand" href="/"><span class="brand-mark">P</span><span><strong>莊停車場</strong><small>SMART PARKING</small></span></a>
+    <a class="brand" href="{{ url_for('index') }}"><span class="brand-mark">P</span><span><strong>莊停車場</strong><small>SMART PARKING</small></span></a>
     <div class="sidebar-group">控制中心</div>
     <nav aria-label="主選單">
       <button class="nav-item active" data-page="overview"><span>▦</span> 即時總覽</button>
       <button class="nav-item" data-page="passage"><span>⇄</span> 通道監控</button>
-      <button class="nav-item" data-page="sim"><span>◈</span> 感測器模擬</button>
+      <button class="nav-item" data-page="sim"><span>◈</span> 模擬進出場</button>
       <button class="nav-item" data-page="vehicles"><span>▤</span> 車牌白名單</button>
       <button class="nav-item" data-page="records"><span>◷</span> 進出紀錄</button>
-      <button class="nav-item" data-page="camera"><span>▣</span> 手持鏡頭測試</button>
-      <button class="nav-item" data-page="settings"><span>⚙</span> 系統設定</button>
+      {% if not config.SIM_ONLY %}<button class="nav-item" data-page="camera"><span>▣</span> 手持鏡頭測試</button>
+      <button class="nav-item" data-page="settings"><span>⚙</span> 系統設定</button>{% endif %}
     </nav>
-    <div class="aside-bottom"><div class="small-status"><span class="pulse"></span> Flask 監控服務</div><a href="/display" target="_blank" rel="noopener">↗ 開啟對外車位看板</a>{% if config.PUBLIC_CONSOLE %}<span class="small-status">公開控制台 · 免密碼</span>{% else %}<button id="logout" class="text-button">登出管理員</button>{% endif %}</div>
+    <div class="aside-bottom"><div class="small-status"><span class="pulse"></span> Flask 監控服務</div><a href="{{ url_for('display') }}" target="_blank" rel="noopener">↗ 開啟對外車位看板</a>{% if config.PUBLIC_CONSOLE %}<span class="small-status">公開控制台 · 免密碼</span>{% else %}<button id="logout" class="text-button">登出管理員</button>{% endif %}</div>
   </aside>
   <main class="workspace">
     <header class="topbar"><button id="mobileMenu" aria-label="切換選單" class="mobile-menu">☰</button><div><div class="eyebrow">PARKING OPERATIONS</div><h1 id="pageTitle">即時總覽</h1></div><div class="top-right"><span id="modeBadge" class="pill">讀取中</span><span class="clock" id="clock">--:--:--</span></div></header>
+    {% if config.SIM_ONLY %}<div class="sim-banner">獨立 SIM 測試區 · 僅使用模擬資料，不會操作實體閘門。 <a href="/">返回主控制台</a></div>{% endif %}
     <div id="liveNotices" aria-live="polite"></div><div class="inline-warning hidden" role="alert" id="duplicateNotice"></div>
     <div id="toast" class="toast" role="status" aria-live="polite"></div>
     <section id="page-overview" class="page active">
       <div class="headline"><div><h2>停車場運作概況</h2><p>即時掌握停車位占用、通道安全與系統狀態</p></div><span class="softlabel" id="syncInfo">● 資料讀取中</span></div>
       <div class="metrics">
         <div class="metric"><span class="metric-label">總車位 <span class="metric-icon">▦</span></span><strong id="totalSpaces">4</strong><small>固定容量</small></div>
-        <div class="metric accent"><span class="metric-label">剩餘車位 <span class="metric-icon">◈</span></span><strong id="available">--</strong><small>實體依四格感測器計算</small></div>
-        <div class="metric"><span class="metric-label">實體占用 <span class="metric-icon">▣</span></span><strong id="occupied">--</strong><small>P1～P4 感測結果</small></div>
-        <div class="metric"><span class="metric-label">在場車牌數 <span class="metric-icon">▤</span></span><strong id="activeVisits">--</strong><small>實體不含測試紀錄</small></div>
+        <div class="metric accent"><span class="metric-label">剩餘車位 <span class="metric-icon">◈</span></span><strong id="available">--</strong><small>依四格感測器計算</small></div>
+        <div class="metric"><span class="metric-label">車位占用 <span class="metric-icon">▣</span></span><strong id="occupied">--</strong><small>P1～P4 感測結果</small></div>
+        <div class="metric"><span class="metric-label">在場車牌數 <span class="metric-icon">▤</span></span><strong id="activeVisits">--</strong><small>已進場且尚未離場</small></div>
       </div>
       <div class="content-grid">
         <div class="panel parking-panel"><div class="panel-head"><div><h3>車位配置圖</h3><p>四格車位 · 點擊車位可在模擬模式切換</p></div><span class="legend"><i class="dot green"></i> 空位 <i class="dot red"></i> 已占用</span></div>
@@ -54,10 +55,33 @@
 <div class="notice"><strong id="usbMode">等待 USB 連線</strong><p id="usbRead">等待入口車輛</p><p>須保持入口觸發。遠端開啟後，通過對側且兩側清空滿 2 秒才可落桿。未手動關閉時，清空滿 12 秒自動關閉。</p></div>
 <div class="action-row"><button class="btn primary" id="usbOpen" disabled>核准本次開閘</button><button class="btn muted" id="usbClose" disabled>確認車道清空並關閘</button></div>
 <p id="usbResponse" role="status"></p></div>
-<div class="action-row"><button id="authorize" class="btn primary">① 驗證車牌</button><button id="gateOpen" class="btn">② 開啟閘門</button><button id="completeSimPassage" class="btn primary" disabled>③ 完成模擬通行並記錄</button><button id="gateClose" class="btn muted">④ 安全關閘</button></div><div class="hint">模擬模式：先觸發 A（進場）或 B（離場）→ 驗證白名單車牌 → 開閘 → 按「完成模擬通行並記錄」→ 關閘。也可手動觸發另一側感測器並清空 A/B，結果相同。<strong>必須完成通行才會新增進出紀錄；單純驗證與開閘不會記錄。</strong> 未授權車牌無法開閘。</div></div>
+<div class="action-row"><button id="authorize" class="btn primary">① 驗證車牌</button><button id="gateOpen" class="btn">② 開啟閘門</button><button id="completeSimPassage" class="btn primary" disabled>③ 完成模擬通行並記錄</button><button id="gateClose" class="btn muted">安全關閘</button></div><div class="hint">模擬模式：先觸發 A（進場）或 B（離場）→ 驗證白名單車牌 → 開閘 → 按「完成模擬通行並記錄」後自動關閘。也可手動觸發另一側感測器並清空 A/B，結果相同。<strong>必須完成通行才會新增進出紀錄；單純驗證與開閘不會記錄。</strong> 未授權車牌無法開閘。</div></div>
       <div class="panel"><div class="panel-head"><h3>目前通行資訊</h3></div><div class="detail-list"><div>推定方向 <b id="passDirection">--</b></div><div>流程階段 <b id="passPhase">--</b></div><div>授權車牌 <b id="permitPlate">--</b></div><div>最近辨識 <b id="lastPlate">--</b></div></div><div id="passAlert" class="inline-warning hidden"></div><div id="gateLockNotice" class="inline-warning">🔒 尚未通過白名單驗證：閘門保持關閉。</div><div class="notice"><strong>安全原則</strong><p>SG90 沒有角度回授。請在現場確認車道清空，勿只依賴畫面。閘門狀態為板端指令。</p></div></div></div>
     </section>
-    <section id="page-sim" class="page"><div class="headline"><div><h2>感測器模擬器</h2><p>在不接 ESP32 的狀況下測試全部六個感測點</p></div><div class="action-row"><button id="resetSim" class="btn muted">重設感測器</button><button id="resetAllSim" class="btn muted danger-reset">清空所有模擬資料</button></div></div><div class="panel"><div class="panel-head"><h3>六個模擬感測點</h3><span class="softlabel">只有 SIM 模式可以操作</span></div><div id="sensorButtons" class="sensor-grid"></div><div class="inline-warning">「清空所有模擬資料」會刪除進出紀錄、事件與自訂白名單，並恢復預設五組示範車牌。僅限 SIM 模式；不會控制實體閘門。</div><div class="notice"><strong>測試一輛車進場</strong><p>切換 A 為有車 → 前往「通道監控」輸入白名單車牌並驗證 → 開閘 → B 切為有車 → 依序清除 A、B → 進場完成 → 安全關閘。離場請改為 B 先觸發，再觸發 A。</p></div></div></section>
+    <section id="page-sim" class="page">
+      <div class="headline"><div><h2>模擬進出場</h2><p>自動通行與手動感測共用同一份模擬紀錄</p></div></div>
+      <div class="panel" id="openSim" hidden><div class="panel-head"><h3>目前為實體模式</h3></div>
+        <div class="hint">開啟獨立模擬區，不用切換 ESP32 模式，實體車位與閘門會繼續同步。</div>
+        <a class="btn primary" href="/sim/#sim">開啟獨立 SIM 測試區</a></div>
+      <div id="simTools" hidden>
+        <div class="panel sim-auto">
+          <div class="panel-head"><h3>自動模擬</h3><span id="simCount" class="softlabel"></span></div>
+          <div class="sim-actions">
+            <div><label for="simEntry">白名單車牌</label><select id="simEntry"></select><button id="autoEntry" class="btn primary" disabled>模擬進場</button></div>
+            <div><label for="simExit">在場車輛</label><select id="simExit"></select><button id="autoExit" class="btn" disabled>模擬離場</button></div>
+          </div>
+          <div id="simResult" role="status">選擇車牌後按進場，系統會自動驗證、開閘、分配車格及關閘。</div>
+          <div id="simBays"></div>
+          <div class="action-row"><button class="btn muted" id="simRecords">查看進出紀錄</button><button class="btn muted" id="simOverview">查看總覽</button></div>
+        </div>
+        <div class="panel"><div class="panel-head"><h3>手動感測器</h3><span class="softlabel" id="simGate"></span></div>
+          <div id="sensorButtons" class="sensor-grid"></div>
+          <div class="hint">進場先觸發 A，離場先觸發 B。保持觸發，前往通道監控驗證車牌並開閘。再按完成通行，或觸發對側後清空兩側。未觸發對側就清空代表取消。</div>
+          <div class="action-row"><button id="simPass" class="btn primary">前往通道監控</button><button id="resetSim" class="btn muted">重設感測器</button><button id="resetAllSim" class="btn muted danger-reset">清空所有模擬資料</button></div>
+          <div class="hint">重設保留已配對車格及進出紀錄。清空會移除所有模擬紀錄與自訂名單，恢復十組預設車牌。</div>
+        </div>
+      </div>
+    </section>
     <section id="page-vehicles" class="page"><div class="headline"><div><h2>車牌白名單</h2><p>實體模式僅驗證進場，名單由 USB 同步。模擬名單獨立。</p></div></div><div class="panel"><p id="usbSync"></p><form id="addPlateForm" class="add-form"><input id="newPlate" required placeholder="車牌 ABC-1234" maxlength="12" autocomplete="off"><input id="plateNote" placeholder="備註（選填）" maxlength="120"><button class="btn primary" type="submit">＋ 新增車牌</button></form><div class="table-wrap"><table><thead><tr><th>車牌</th><th>備註</th><th>狀態</th><th>操作</th></tr></thead><tbody id="platesTable"><tr><td colspan="4">載入中...</td></tr></tbody></table></div></div></section>
     <section id="page-camera" class="page">
       <div class="headline"><div><h2>手持鏡頭測試</h2><p>控制連接 C270 的電腦上的測試視窗</p></div></div>
@@ -67,8 +91,8 @@
       <p class="hint">十張車牌隨機輪播，每按一次空白鍵換一張。F2 可選在場車牌。拖曳標題列移動視窗，拖曳邊框調整大小。</p>
       <p class="inline-warning">測試使用真實閘門，請保持車道清空並有人看管。關閉展示視窗後，攝影機辨識及閘門控制仍會運作。</p></div>
     </section>
-    <section id="page-records" class="page"><div class="headline"><div><h2>車輛進出紀錄</h2><p>通過對側並清空後記錄。實體模式依停車格配對離場車牌。無法確定時請手動配對。</p></div><div class="action-row"><button id="refreshRecords" class="btn muted">重新整理</button><button id="clearRecords" class="btn muted danger-reset">刪除全部紀錄</button></div></div><div id="usbHistory" class="panel" hidden></div><div class="panel"><div class="table-wrap"><table><thead><tr><th>車牌</th><th>進場時間</th><th>離場時間</th><th>停留時間</th><th>狀態</th></tr></thead><tbody id="recordsTable"><tr><td colspan="5">載入中...</td></tr></tbody></table></div></div></section>
-    <section id="page-settings" class="page"><div class="headline"><div><h2>系統設定</h2><p>實體資料由 Windows 經 USB 連接 ESP32</p></div></div><div class="content-grid"><div class="panel"><h3>資料來源</h3><p class="subtext">切換至實體模式前，請確定通道安全、閘門關閉，且 ESP32 已完成安全測試。</p><div class="mode-row"><button class="mode-choice" data-mode="SIM"><strong>◈ SIM</strong><span>網頁虛擬感測</span></button><button class="mode-choice" data-mode="HARDWARE"><strong>▣ HARDWARE</strong><span>ESP32 真實回報</span></button></div><div class="hint">實體模式下若 ESP32 離線，網站會顯示離線，並拒絕遠端開關閘門。</div></div><div class="panel"><h3>架構資訊</h3><div class="detail-list"><div>主控制板 <b>ESP32 / MicroPython</b></div><div>停車格 <b>4 格</b></div><div>感測點 <b>6 個：P1–P4、A、B</b></div><div>閘門 <b>SG90 · GPIO18 · 雙向共用</b></div><div>API <b>Flask JSON / HTTPS</b></div><div>資料庫 <b>SQLite / PostgreSQL</b></div></div></div></div></section>
+    <section id="page-records" class="page"><div class="headline"><div><h2>車輛進出紀錄</h2><p>通過對側並清空後記錄。實體模式依停車格配對離場車牌。無法確定時請手動配對。</p></div><div class="action-row"><button id="refreshRecords" class="btn muted">重新整理</button><button id="clearRecords" class="btn muted danger-reset">刪除全部紀錄</button></div></div><div id="usbHistory" class="panel" hidden></div><div class="panel"><div class="table-wrap"><table><thead><tr><th>車牌</th><th>車格</th><th>進場時間</th><th>離場時間</th><th>停留時間</th><th>狀態</th></tr></thead><tbody id="recordsTable"><tr><td colspan="6">載入中...</td></tr></tbody></table></div></div></section>
+    <section id="page-settings" class="page"><div class="headline"><div><h2>系統設定</h2><p>實體資料由 Windows 經 USB 連接 ESP32</p></div></div><div class="content-grid"><div class="panel"><h3>資料來源</h3><p class="subtext">實體模式下選擇 SIM 會另開獨立模擬區，原本的硬體連線會繼續運作。</p><div class="mode-row"><button class="mode-choice" data-mode="SIM"><strong>◈ SIM</strong><span>開啟獨立模擬區</span></button><button class="mode-choice" data-mode="HARDWARE"><strong>▣ HARDWARE</strong><span>ESP32 真實回報</span></button></div><div class="hint">實體模式下若 ESP32 離線，網站會顯示離線，並拒絕遠端開關閘門。</div></div><div class="panel"><h3>架構資訊</h3><div class="detail-list"><div>主控制板 <b>ESP32 / MicroPython</b></div><div>停車格 <b>4 格</b></div><div>感測點 <b>6 個：P1–P4、A、B</b></div><div>閘門 <b>SG90 · GPIO18 · 雙向共用</b></div><div>API <b>Flask JSON / HTTPS</b></div><div>資料庫 <b>SQLite / PostgreSQL</b></div></div></div></div></section>
     <footer>莊停車場 SMART PARKING · Flask × MicroPython · 課堂模型專案</footer>
   </main>
 </div>

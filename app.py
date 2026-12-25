@@ -185,6 +185,12 @@ def create_app(test_config=None):
         controller.mode(payload().get('mode'))
         return jsonify(ok=True)
 
+    @app.post('/api/sim/auto')
+    @protect
+    def sim_auto():
+        data=payload()
+        return jsonify(ok=True, **controller.sim_auto(data.get('direction'),data.get('plate')))
+
     @app.post('/api/sim/sensors')
     @protect
     def sim_sensor():
@@ -253,11 +259,28 @@ def create_app(test_config=None):
     def camera_recognize():
         return jsonify(ok=True,**controller.authorize(payload().get('plate')))
 
+    if app.config.get('SIM_ONLY'):
+        @app.before_request
+        def separate_simulation():
+            if request.path.startswith(('/api/usb/', '/api/device/', '/api/camera/')) or request.path=='/api/mode':
+                return jsonify(error='獨立模擬區不提供實機操作'),403
+
     install(app,controller,protect,device_protect,payload)
     return app
 
 
+def mount_sim(site, database):
+    from werkzeug.middleware.dispatcher import DispatcherMiddleware
+    demo=create_app(dict(SIM_ONLY=True, PUBLIC_CONSOLE=True, APP_ENV='development',
+                         DATABASE_URL=database, DEVICE_TOKEN='', CAMERA_TOKEN='', ADMIN_PASSWORD='',
+                         SECRET_KEY=secrets.token_hex(32), SESSION_COOKIE_NAME='parking_sim',
+                         SESSION_COOKIE_PATH='/sim', SESSION_COOKIE_SECURE=site.config['SESSION_COOKIE_SECURE']))
+    site.wsgi_app=DispatcherMiddleware(site.wsgi_app,{'/sim':demo})
+    return demo
+
+
 app = create_app(dict(PUBLIC_CONSOLE=True))
+simulation = mount_sim(app,'sqlite:///'+(ROOT/'instance'/'simulation.db').as_posix())
 
 if __name__ == '__main__':
     app.run(host='127.0.0.1', port=5000, debug=False)

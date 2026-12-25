@@ -3,7 +3,7 @@ from pathlib import Path
 from datetime import timedelta
 from parking.models import SystemState, utcnow
 import pytest
-from parking.core import ParkingController, DEFAULT_DEMO_PLATES
+from parking.core import ParkingController, SIM_DEFAULTS
 
 @pytest.fixture
 def ctl():
@@ -69,13 +69,13 @@ def test_unapproved_crossing_does_not_create_visit(ctl):
     step(ctl,'B',False)
     assert ctl.status()['active_visits']==0
 
-def test_occupancy_and_reservation(ctl):
+def test_occupancy_unchanged_until_crossing(ctl):
     step(ctl,'P1',True)
     assert ctl.status()['occupied']==1
     assert ctl.status()['available']==3
     step(ctl,'A',True)
     ctl.authorize('ABC-1234')
-    assert ctl.status()['available']==2
+    assert ctl.status()['available']==3  # 驗證時尚未實際停車
 
 def test_duplicate_entry_denied(ctl):
     entry(ctl)
@@ -115,9 +115,9 @@ def test_full_lot_denies_new_entry(ctl):
         ctl.authorize('ABC-1234')
 
 
-def test_five_default_demo_plates(ctl):
+def test_default_sim_plates(ctl):
     rows={r['plate']:r for r in ctl.plates()}
-    assert set(rows)==set(DEFAULT_DEMO_PLATES)
+    assert set(rows)==set(SIM_DEFAULTS)
     assert all(r['enabled'] for r in rows.values())
 
 
@@ -158,7 +158,7 @@ def test_full_reset_restores_clean_demo_baseline(ctl):
     assert state['last_plate'] is None and state['alert'] is None
     assert state['events']==[] and state['active_visits']==0
     assert state['available']==4 and ctl.records()==[]
-    assert set(row['plate'] for row in ctl.plates())==set(DEFAULT_DEMO_PLATES)
+    assert set(row['plate'] for row in ctl.plates())==set(SIM_DEFAULTS)
 
 
 def test_full_reset_forbidden_in_hardware(ctl):

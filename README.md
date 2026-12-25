@@ -1,11 +1,24 @@
 # 莊停車場｜智慧停車管理系統
 
-[**進入控制台（免密碼）**](https://zhuang-smart-parking.onrender.com/) · [**查看剩餘車位**](https://zhuang-smart-parking.onrender.com/display) · [下載完整專案 ZIP](https://github.com/Chuang-Chih-Hao/zhuang-smart-parking/archive/refs/heads/main.zip) · [安裝與測試](docs/guide.md)
+[**直接體驗 SIM 自動進出場**](https://zhuang-smart-parking.onrender.com/sim/) · [**進入實體控制台（免密碼）**](https://zhuang-smart-parking.onrender.com/) · [**查看剩餘車位**](https://zhuang-smart-parking.onrender.com/display) · [下載完整專案 ZIP](https://github.com/Chuang-Chih-Hao/zhuang-smart-parking/archive/refs/heads/main.zip) · [安裝與測試](docs/guide.md)
 
 這座桌上停車場有 **4 個車格、1 條雙向車道、6 個感測點**。入口攝影機讀取車牌，ESP32 控制閘桿和車位燈。車輛停妥後，管理畫面會把車牌標在對應車格。車輛移到另一格時，系統會保留移動路徑，並在離場時依最後停放的位置配對車牌。
 
 > [!WARNING]
-> 線上控制台公開且免密碼。任何訪客都能查看紀錄、修改白名單、清除紀錄，並在條件符合時操作真實閘桿。線上觀摩請使用剩餘車位看板。想親自操作可用[本機模擬模式](docs/guide.md#本機模擬)，不需連接硬體。僅適用於有人看管的課堂模型。
+> 線上控制台公開且免密碼。任何訪客都能查看紀錄、修改白名單、清除紀錄，並在條件符合時操作真實閘桿。線上觀摩請使用剩餘車位看板。想親自操作請用[獨立 SIM 測試區](https://zhuang-smart-parking.onrender.com/sim/)或[本機模擬模式](docs/guide.md#本機模擬)，不需連接硬體。僅適用於有人看管的課堂模型。
+
+## 一分鐘體驗模擬進出場
+
+[開啟獨立 SIM 測試區](https://zhuang-smart-parking.onrender.com/sim/) · [模擬剩餘車位看板](https://zhuang-smart-parking.onrender.com/sim/display)
+
+1. 在「白名單車牌」選擇尚未在場的車，例如 AMH-8306，按 **模擬進場**。系統驗證後模擬 A → B，從 P1 起找第一個空格，記錄車牌並自動關閘。
+2. 再次使用同一車牌進場，應提示「重複進入，不能進入」。滿位與非白名單也會遭拒。
+3. 從「在場車輛」選擇要離開的車，按 **模擬離場**。系統模擬 B → A，釋放該車的格位並自動關閘。到「進出紀錄」查看車格、時間及停留長度。
+4. 保留下方六個手動感測器，方便逐步驗證方向、移車和取消通行。詳見[操作手冊](docs/guide.md#手動感測器)。
+
+![自動模擬與手動感測器，兩輛車分別停在 P1 與 P2](docs/sim.png)
+
+線上 SIM 使用獨立資料庫及工作階段，不會向 ESP32 發送指令。網頁使用者共用此模擬區，請勿輸入私人資料。模擬名單包含五組示範車牌和五組實機預設車牌的副本，後續修改互不連動。實機控制台的「模擬進出場」選單可直接前往獨立測試區。
 
 ## 操作展示
 
@@ -96,10 +109,10 @@ Windows 電腦負責 OCR、車格配對與斷線後補傳。ESP32 依感測器�
 
 | 測試 | 結果 | 涵蓋範圍 |
 | --- | --- | --- |
-| 網站與 Windows 整合 | 79 項通過 | Flask API、模擬通行、USB 同步、拒絕重複進場、車格移動和視窗開關 |
+| 網站與 Windows 整合 | 94 項通過 | Flask API、SIM 自動進出場與手動感測、實機隔離、USB 同步、拒絕重複進場、車格移動和視窗開關 |
 | 閘門狀態機 | 13 項通過，1 項略過 | 方向、滿位、超時、雜訊、關閘中斷。Windows 略過 Unix 虛擬序列埠測試 |
 | 離線 OCR | 10 張全部符合預期 | 5 張允許、5 張拒絕，另驗證空白影像不產生車牌 |
 
-上述結果來自自動化測試。現場曾核對 ESP32、網站同步及手持測試視窗開關。換位追蹤以模擬感測序列驗證，實際移車仍需現場確認。詳見[重跑測試與現場驗收](docs/guide.md#重跑測試)。
+瀏覽器測試另涵蓋桌面與 390 像素寬度的手機畫面，驗證兩車進場、重複拒絕、指定車輛離場及手動操作。現場曾核對 ESP32、網站同步及手持測試視窗開關。換位追蹤以模擬感測序列驗證，實際移車仍需現場確認。詳見[重跑測試與現場驗收](docs/guide.md#重跑測試)。
 
 本專案不附裝置憑證、私人照片、現場資料庫或備份。Render 使用暫存 SQLite 時，重新部署可能清除網站資料，完整保存需另外設定持久化資料庫。

@@ -62,7 +62,7 @@ def test_reset_all_requires_csrf_and_confirmation(client):
     client.post('/api/plates',json={'plate':'ZZZ-5555'},headers=headers)
     result=client.post('/api/sim/reset-all',json={'confirmation':'RESET_SIM_ALL'},headers=headers)
     assert result.status_code==200
-    assert len(client.get('/api/plates',headers=headers).json['items'])==5
+    assert len(client.get('/api/plates',headers=headers).json['items'])==10
     assert client.get('/api/records',headers=headers).json['items']==[]
 
 

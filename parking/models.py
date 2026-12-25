@@ -51,6 +51,13 @@ class Visit(Base):
 Index('idx_visits_plate_left', Visit.plate, Visit.left_at)
 
 
+class SimBay(Base):
+    __tablename__ = 'sim_bays'
+    visit_id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    spot: Mapped[str] = mapped_column(String(2))
+    parked: Mapped[bool] = mapped_column(Boolean, default=True)
+
+
 class Event(Base):
     __tablename__ = 'events'
     id: Mapped[int] = mapped_column(Integer, primary_key=True)

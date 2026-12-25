@@ -4,9 +4,10 @@ import threading
 from datetime import timedelta
 from sqlalchemy import create_engine, delete, func, select
 from sqlalchemy.orm import Session, sessionmaker
-from .models import Base, SystemState, Plate, Visit, Event, DeviceCommand, utcnow
+from .models import SimBay, Base, SystemState, Plate, Visit, Event, DeviceCommand, utcnow
 
 SENSOR_KEYS = ('P1', 'P2', 'P3', 'P4', 'A', 'B')
+BAYS = SENSOR_KEYS[:4]
 CAPACITY = 4
 PASSAGE_TIMEOUT_SECONDS = 50
 PERMIT_SECONDS = 90
@@ -18,6 +19,13 @@ DEVICE_OFFLINE_SECONDS = 12
 PLATE_RE = re.compile(r'^[A-Z0-9]{2,4}-?[A-Z0-9]{3,5}$')
 DEMO_NOTE = '預設示範車牌（僅供模擬模式使用）'
 DEFAULT_DEMO_PLATES = ('ABC-1234', 'ABC-5333', 'DEF-5678', 'GHI-9012', 'JKL-3456')
+
+
+SIM_DEFAULTS=DEFAULT_DEMO_PLATES+('AMH-8306','AVN-3851','BDX-7640','BKT-5729','CSP-2195')
+
+def sim_plate(raw):
+    plate=normal_plate(raw)
+    return plate[:3]+'-'+plate[3:] if re.fullmatch('[A-Z]{3}[0-9]{4}',plate) else plate
 
 
 def stamp(value):
@@ -50,11 +58,19 @@ class ParkingController:
                 db.add(st)
             if 'S' in (st.sensors or {}):
                 st.sensors={k:bool(st.sensors.get(k)) for k in SENSOR_KEYS}
-            # Supply five example plates in simulation, including existing databases.
+            # Seed independent SIM examples without changing the USB whitelist.
             # Never re-enable a plate that an administrator has explicitly disabled.
             if st.mode == 'SIM':
+                # Backfill SIM visits created before per-bay tracking was available.
+                active=db.scalars(select(Visit).where(Visit.left_at.is_(None)).order_by(Visit.id)).all()
+                for v in active:
+                    if db.get(SimBay,v.id) is None:
+                        free=next((k for k in BAYS if not st.sensors[k]),None)
+                        if free:
+                            st.sensors={**st.sensors,free:True}
+                            db.add(SimBay(visit_id=v.id,spot=free,parked=True))
                 existing = set(db.scalars(select(Plate.plate)).all())
-                db.add_all(Plate(plate=p, note=DEMO_NOTE) for p in DEFAULT_DEMO_PLATES if p not in existing)
+                db.add_all(Plate(plate=p, note=DEMO_NOTE) for p in SIM_DEFAULTS if p not in existing)
 
     @staticmethod
     def event(db, kind, message):
@@ -69,6 +85,8 @@ class ParkingController:
         # Physical occupancy and confirmed crossings are independent measurements.
         physical = sum(bool(state.sensors.get(f'P{i}', False)) for i in range(1, 5))
         active = ParkingController.count_active(db)
+        if state.mode=='SIM':
+            return physical
         pending = int(bool(state.permit_plate and state.passage_direction == 'ENTRY'))
         return min(CAPACITY, max(physical, active) + pending)
 
@@ -92,6 +110,8 @@ class ParkingController:
             if not st.sensors['A'] and not st.sensors['B']:
                 self.event(db, 'TIMEOUT', '通道流程超時，已清除未完成的通行事件')
                 self.clear_passage(st)
+                if st.mode=='SIM':
+                    st.gate='CLOSED'
             else:
                 st.phase = 'ALERT'
                 st.alert = '通道逾時或有物體滯留，請人工檢查'
@@ -105,7 +125,11 @@ class ParkingController:
             used = self.used_slots(db, st)
             connected = bool(st.device_last_seen and (utcnow()-st.device_last_seen).total_seconds() < DEVICE_OFFLINE_SECONDS)
             events = db.scalars(select(Event).order_by(Event.id.desc()).limit(18)).all()
-            return {
+            sim={}
+            if st.mode=='SIM':
+                sim=dict(sim_parked=self.sim_parked(db),
+                         sim_plates=list(db.scalars(select(Plate.plate).where(Plate.enabled.is_(True)).order_by(Plate.plate))))
+            return {**sim,
                 'mode': st.mode, 'gate': st.gate, 'sensors': dict(st.sensors),
                 'direction': st.passage_direction, 'phase': st.phase,
                 'permit_plate': st.permit_plate, 'last_plate': st.last_plate,
@@ -126,7 +150,7 @@ class ParkingController:
             return [{'id':p.id,'plate':p.plate,'note':p.note,'enabled':p.enabled} for p in rows]
 
     def add_plate(self, raw, note=''):
-        plate = normal_plate(raw)
+        plate = sim_plate(raw)
         if not isinstance(note,str) or len(note)>120:
             raise ValueError('備註不得超過 120 字')
         with self.lock, self.Session.begin() as db:
@@ -140,18 +164,23 @@ class ParkingController:
         return plate
 
     def remove_plate(self, raw):
-        plate = normal_plate(raw)
+        plate = sim_plate(raw)
         with self.lock, self.Session.begin() as db:
             row = db.scalar(select(Plate).where(Plate.plate==plate))
             if not row:
                 raise ValueError('車牌不在白名單')
             row.enabled = False
+            st=db.get(SystemState,1)
+            if st.mode=='SIM' and st.permit_plate==plate:
+                self.sim_revoke(db,st,'白名單已停用，授權取消')
             self.event(db, 'PLATE', f'白名單已停用 {plate}')
 
     def records(self):
         with self.Session() as db:
             rows = db.scalars(select(Visit).order_by(Visit.id.desc()).limit(150)).all()
-            return [{'id':x.id,'plate':x.plate,'entered_at':stamp(x.entered_at),
+            slots=dict(db.execute(select(SimBay.visit_id,SimBay.spot).where(
+                SimBay.visit_id.in_([x.id for x in rows]))).all())
+            return [{'id':x.id,'plate':x.plate,'spot':slots.get(x.id),'entered_at':stamp(x.entered_at),
                      'left_at':stamp(x.left_at), 'duration_seconds':int(((x.left_at or utcnow())-x.entered_at).total_seconds())} for x in rows]
 
     def mode(self, mode):
@@ -165,6 +194,10 @@ class ParkingController:
                 raise ValueError('切換前必須確認閘門關閉、通道安全且無車輛')
             st.mode=mode
             st.sensors={k:False for k in SENSOR_KEYS}
+            if mode=='SIM':
+                self.reset_bays(db,st)
+                existing=set(db.scalars(select(Plate.plate)))
+                db.add_all(Plate(plate=p,note=DEMO_NOTE) for p in SIM_DEFAULTS if p not in existing)
             st.gate='CLOSED' if mode=='SIM' else 'UNKNOWN'
             st.alert=None
             self.clear_passage(st)
@@ -175,7 +208,7 @@ class ParkingController:
             st=db.get(SystemState,1)
             if st.mode!='SIM':
                 raise ValueError('只有模擬模式可以重設')
-            st.sensors={k:False for k in SENSOR_KEYS}
+            self.reset_bays(db,st)
             st.gate='CLOSED'
             st.alert=None
             self.clear_passage(st)
@@ -193,10 +226,131 @@ class ParkingController:
             st.last_plate = None
             self.clear_passage(st)
             # This is intentionally destructive and requires explicit UI confirmation.
-            # Test visits, system events, pending commands and custom plates are removed.
-            for model in (DeviceCommand, Event, Visit, Plate):
+            # USB data and hardware commands do not belong to the simulation.
+            for model in (SimBay, Event, Visit, Plate):
                 db.execute(delete(model))
-            db.add_all(Plate(plate=p, note=DEMO_NOTE) for p in DEFAULT_DEMO_PLATES)
+            db.add_all(Plate(plate=p, note=DEMO_NOTE) for p in SIM_DEFAULTS)
+
+    def sim_parked(self, db):
+        rows=db.execute(select(Visit.plate, SimBay).outerjoin(
+            SimBay, SimBay.visit_id==Visit.id).where(Visit.left_at.is_(None)).order_by(Visit.id))
+        return {plate:(bay.spot if bay and bay.parked else None) for plate,bay in rows}
+
+    def reset_bays(self, db, st):
+        assigned=set(self.sim_parked(db).values())
+        st.sensors={k:k in assigned for k in SENSOR_KEYS}
+
+    def clear_sim_records(self, db, st):
+        db.execute(delete(SimBay))
+        count=db.query(Visit).delete()
+        st.sensors={k:False for k in SENSOR_KEYS}
+        st.last_plate=st.alert=None
+        self.clear_passage(st)
+        return count
+
+    def sim_check(self,db,st,raw):
+        plate=sim_plate(raw)
+        if not db.scalar(select(Plate.id).where(Plate.plate==plate,Plate.enabled.is_(True))):
+            raise ValueError('非白名單或車牌已停用，禁止通行')
+        active=self.sim_parked(db)
+        if st.passage_direction=='ENTRY':
+            if plate in active:
+                raise ValueError('此車牌已有在場紀錄，重複進入，不能進入')
+            if len(active)>=CAPACITY or all(st.sensors[k] for k in BAYS):
+                raise ValueError('停車場已滿，無法入場')
+        elif plate not in active:
+            raise ValueError('查無此車牌的在場紀錄')
+        return plate
+
+    def sim_authorize(self,db,st,raw):
+        if st.phase!='WAIT_SECOND' or not st.first_sensor or not st.sensors.get(st.first_sensor):
+            raise ValueError('請先觸發 A（進場）或 B（離場）感測器')
+        plate=self.sim_check(db,st,raw)
+        if st.gate!='CLOSED':
+            raise ValueError('閘門已開啟，請先清空車道，再重新驗證')
+        st.permit_plate=st.last_plate=plate
+        st.permit_expires=utcnow()+timedelta(seconds=SIM_PERMIT_SECONDS)
+        st.alert=None
+        self.event(db,'AUTHORIZE',plate+' 驗證成功')
+        return dict(plate=plate,direction=st.passage_direction,valid_seconds=SIM_PERMIT_SECONDS)
+
+    def sim_revoke(self,db,st,reason):
+        st.permit_plate=st.permit_expires=None
+        st.alert=reason
+        if st.phase=='CROSSING':
+            st.phase='ALERT'
+        if not st.sensors['A'] and not st.sensors['B']:
+            self.clear_passage(st)
+            st.gate='CLOSED'
+        self.event(db,'ALERT',reason)
+
+    def sim_auto(self,direction,raw):
+        with self.lock,self.Session.begin() as db:
+            st=db.get(SystemState,1)
+            if st.mode!='SIM':
+                raise ValueError('只有 SIM 可以自動模擬')
+            if direction not in ('ENTRY','EXIT'):
+                raise ValueError('請選擇進場或離場')
+            if st.phase!='IDLE' or st.gate!='CLOSED' or st.sensors['A'] or st.sensors['B']:
+                raise ValueError('手動通行尚未結束，請先清空 A、B 或重設感測器')
+            first,second=('A','B') if direction=='ENTRY' else ('B','A')
+            self.apply_sensor(db,st,first,True)
+            plate=self.sim_authorize(db,st,raw)['plate']
+            st.gate='OPEN'
+            self.event(db,'GATE','模擬閘門自動開啟')
+            self.apply_sensor(db,st,second,True)
+            self.apply_sensor(db,st,first,False)
+            self.apply_sensor(db,st,second,False)
+            if st.phase!='IDLE' or st.gate!='CLOSED' or st.alert:
+                raise ValueError(st.alert or '模擬未完成')
+            db.flush()
+            visit=db.scalar(select(Visit).where(Visit.plate==plate).order_by(Visit.id.desc()))
+            bay=db.get(SimBay,visit.id)
+            return dict(plate=plate,direction=direction,spot=bay.spot if bay else None,recorded=True)
+
+    def sim_finish(self,db,st):
+        try:
+            plate=self.sim_check(db,st,st.permit_plate)
+        except ValueError as exc:
+            self.sim_revoke(db,st,str(exc))
+            return
+        if st.passage_direction=='ENTRY':
+            spot=next(k for k in BAYS if not st.sensors[k])
+            visit=Visit(plate=plate,entered_at=utcnow())
+            db.add(visit)
+            db.flush()
+            db.add(SimBay(visit_id=visit.id,spot=spot,parked=True))
+            st.sensors={**st.sensors,spot:True}
+            self.event(db,'ENTRY',plate+' 進場，停入 '+spot)
+        else:
+            visit=db.scalar(select(Visit).where(Visit.plate==plate,Visit.left_at.is_(None)))
+            bay=db.get(SimBay,visit.id)
+            if bay and bay.parked:
+                st.sensors={**st.sensors,bay.spot:False}
+                bay.parked=False
+            visit.left_at=utcnow()
+            self.event(db,'EXIT',plate+' 已離場')
+        self.clear_passage(st)
+        st.gate='CLOSED'
+        st.alert=None
+        self.event(db,'GATE','模擬閘門自動關閉')
+
+    def sim_manual_bay(self,db,st,key,detected):
+        rows=list(db.execute(select(Visit,SimBay).outerjoin(
+            SimBay,SimBay.visit_id==Visit.id).where(Visit.left_at.is_(None))))
+        if not detected:
+            for _,bay in rows:
+                if bay and bay.parked and bay.spot==key:
+                    bay.parked=False
+        else:
+            waiting=[(v,b) for v,b in rows if not b or not b.parked]
+            if len(waiting)==1:
+                v,b=waiting[0]
+                if not b:
+                    b=SimBay(visit_id=v.id)
+                    db.add(b)
+                b.spot,b.parked=key,True
+                self.event(db,'MOVE',v.plate+' 移至 '+key)
 
     def apply_sensor(self, db, st, key, detected, track=True):
         if key not in SENSOR_KEYS or type(detected) is not bool:
@@ -205,6 +359,10 @@ class ParkingController:
         if old == detected:
             return
         st.sensors={**st.sensors, key:detected}
+        if st.mode=='SIM' and key in BAYS:
+            self.sim_manual_bay(db,st,key,detected)
+            if st.passage_direction=='ENTRY' and st.permit_plate and all(st.sensors[k] for k in BAYS):
+                self.sim_revoke(db,st,'停車場已滿，本次授權已撤銷')
         if key in ('A','B') and track:
             if detected:
                 if st.phase == 'IDLE':
@@ -222,6 +380,11 @@ class ParkingController:
                         st.phase='ALERT'
                         st.alert='通行未授權或閘門未開啟，事件不計入進出紀錄'
                         self.event(db,'ALERT',st.alert)
+            elif st.mode=='SIM' and st.phase in ('WAIT_SECOND','ALERT') and not st.sensors['A'] and not st.sensors['B']:
+                self.clear_passage(st)
+                st.gate='CLOSED'
+                st.alert=None
+                self.event(db,'SIM','已取消未完成的通行，模擬閘門已關閉')
             elif st.phase == 'CROSSING' and not st.sensors['A'] and not st.sensors['B']:
                 self.finish_crossing(db,st)
             elif st.phase == 'ALERT' and not st.sensors['A'] and not st.sensors['B']:
@@ -231,6 +394,8 @@ class ParkingController:
     def finish_crossing(self, db, st):
         if not st.permit_plate or st.phase!='CROSSING':
             return
+        if st.mode=='SIM':
+            return self.sim_finish(db,st)
         plate=st.permit_plate
         if st.passage_direction=='ENTRY':
             if db.scalar(select(Visit.id).where(Visit.plate==plate,Visit.left_at.is_(None))):
@@ -303,16 +468,34 @@ class ParkingController:
                 self.apply_sensor(db, st, second, False)
             if st.phase == 'CROSSING':
                 self.finish_crossing(db, st)
+            if st.alert:
+                raise ValueError(st.alert)
             if st.phase != 'IDLE':
                 raise ValueError('通行尚未完成，請檢查感測器狀態')
             return {'plate': plate, 'direction': direction, 'recorded': True}
 
     def authorize(self,raw):
+        # Commit cancellation even when the HTTP response is an error.
+        error=None
+        with self.lock,self.Session.begin() as db:
+            st=db.get(SystemState,1)
+            self.expire(db,st)
+            if st.mode=='SIM':
+                try:
+                    return self.sim_authorize(db,st,raw)
+                except ValueError as exc:
+                    error=str(exc)
+                    self.sim_revoke(db,st,error)
+        if error:
+            raise ValueError(error)
+        return self.hardware_authorize(raw)
+
+    def hardware_authorize(self,raw):
         plate=normal_plate(raw)
         with self.lock,self.Session.begin() as db:
             st=db.get(SystemState,1)
             self.expire(db,st)
-            if st.phase!='WAIT_SECOND' or not st.passage_direction:
+            if st.mode!='HARDWARE' or st.phase!='WAIT_SECOND' or not st.passage_direction:
                 raise ValueError('請先觸發 A（進場）或 B（離場）感測器')
             direction=st.passage_direction
             allowed=db.scalar(select(Plate).where(Plate.plate==plate,Plate.enabled.is_(True)))
@@ -341,12 +524,18 @@ class ParkingController:
             st=db.get(SystemState,1)
             self.expire(db,st)
             if action=='OPEN':
+                if st.mode=='SIM' and not st.permit_plate and st.alert:
+                    raise ValueError('無有效授權，'+st.alert)
+                if st.mode=='SIM' and st.gate!='CLOSED':
+                    raise ValueError('請先清空車道並關閘')
+                if st.mode=='SIM' and st.permit_plate:
+                    self.sim_check(db,st,st.permit_plate)
                 if st.phase!='WAIT_SECOND' or not st.permit_plate or not st.permit_expires or st.permit_expires<utcnow():
                     raise ValueError('必須先完成有效車牌授權才能開閘')
                 allowed=db.scalar(select(Plate).where(Plate.plate==st.permit_plate,Plate.enabled.is_(True)))
                 if not allowed or (st.mode=='HARDWARE' and allowed.note in (DEMO_NOTE, '範例車輛')):
                     raise ValueError('車牌未通過白名單驗證或已停用，禁止開閘')
-                if client_plate is not None and normal_plate(client_plate) != st.permit_plate:
+                if client_plate is not None and (sim_plate(client_plate) if st.mode=='SIM' else normal_plate(client_plate)) != st.permit_plate:
                     raise ValueError('輸入車牌與剛才授權的車牌不一致，請重新驗證')
                 if not st.first_sensor or not st.sensors.get(st.first_sensor):
                     raise ValueError('方向感測器已清空，請重新偵測車輛後再驗證')
