@@ -176,3 +176,20 @@ def test_clear_sim_records_only(client):
     with ctl.Session() as db:
         assert db.query(Visit).count()==0
         assert db.query(Plate).count()==before>0
+
+
+def test_public_console(tmp_path):
+    app=create_app(dict(TESTING=True, PUBLIC_CONSOLE=True, APP_ENV='production',
+                        SECRET_KEY='temporary-test-only', ADMIN_PASSWORD='',
+                        DATABASE_URL='sqlite:///'+(tmp_path/'public.db').as_posix()))
+    c=app.test_client()
+    assert c.get('/login').status_code==302
+    page=c.get('/',base_url='https://localhost')
+    assert page.status_code==200 and '公開控制台' in page.get_data(as_text=True)
+    assert b'id="logout"' not in page.data
+    assert c.get('/api/status',base_url='https://localhost').status_code==200
+    assert c.post('/api/sim/reset',base_url='https://localhost').status_code==403
+    with c.session_transaction(base_url='https://localhost') as sess:
+        headers={'X-CSRF-Token':sess['csrf']}
+    assert c.post('/api/sim/reset',headers=headers,base_url='https://localhost').status_code==200
+    assert c.post('/api/usb/sync',headers=headers,json={}).status_code==401

@@ -19,6 +19,7 @@ def create_app(test_config=None):
     app.config.update(
         SECRET_KEY=os.environ.get('SECRET_KEY'),
         DATABASE_URL=os.environ.get('DATABASE_URL', f'sqlite:///{(ROOT / "instance" / "parking.db").as_posix()}'),
+        PUBLIC_CONSOLE=False,
         ADMIN_PASSWORD=os.environ.get('ADMIN_PASSWORD', ''),
         DEVICE_TOKEN=os.environ.get('DEVICE_TOKEN', ''),
         CAMERA_TOKEN=os.environ.get('CAMERA_TOKEN', ''),
@@ -28,7 +29,7 @@ def create_app(test_config=None):
     if test_config:
         app.config.update(test_config)
     if app.config['APP_ENV'] == 'production':
-        if not app.config['SECRET_KEY'] or not app.config['ADMIN_PASSWORD'] or len(app.config['ADMIN_PASSWORD']) < 12:
+        if not app.config['SECRET_KEY'] or (not app.config['PUBLIC_CONSOLE'] and len(app.config['ADMIN_PASSWORD'] or '') < 12):
             raise RuntimeError('正式部署必須設定 SECRET_KEY 和至少 12 字元的 ADMIN_PASSWORD')
         app.config.update(SESSION_COOKIE_SECURE=True, PREFERRED_URL_SCHEME='https')
     elif not app.config['SECRET_KEY']:
@@ -41,7 +42,7 @@ def create_app(test_config=None):
     app.extensions['parking_controller'] = controller
 
     def is_admin():
-        return session.get('admin') is True
+        return session.get('public_console') is True if app.config['PUBLIC_CONSOLE'] else session.get('admin') is True
 
     def protect(fn):
         @wraps(fn)
@@ -94,13 +95,15 @@ def create_app(test_config=None):
 
     @app.get('/login')
     def login_page():
-        if is_admin():
+        if app.config['PUBLIC_CONSOLE'] or is_admin():
             return redirect(url_for('index'))
         session.setdefault('login_csrf', secrets.token_hex(24))
         return render_template('login.html', csrf=session['login_csrf'], error=None)
 
     @app.post('/login')
     def login():
+        if app.config['PUBLIC_CONSOLE']:
+            return redirect(url_for('index'))
         posted=request.form.get('csrf','')
         stored=session.get('login_csrf','')
         if not posted or not stored or not hmac.compare_digest(posted,stored):
@@ -116,9 +119,14 @@ def create_app(test_config=None):
 
     @app.get('/')
     def index():
+        if app.config['PUBLIC_CONSOLE']:
+            session['public_console']=True
+            session.setdefault('csrf', secrets.token_hex(24))
         if not is_admin():
             return redirect(url_for('login_page'))
-        return render_template('index.html', csrf=session['csrf'])
+        response=app.make_response(render_template('index.html', csrf=session['csrf']))
+        response.headers['Cache-Control']='no-store'
+        return response
 
     @app.get('/display')
     def display():
@@ -249,7 +257,7 @@ def create_app(test_config=None):
     return app
 
 
-app = create_app()
+app = create_app(dict(PUBLIC_CONSOLE=True))
 
 if __name__ == '__main__':
     app.run(host='127.0.0.1', port=5000, debug=False)

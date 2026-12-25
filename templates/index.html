@@ -4,8 +4,8 @@
   <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="csrf-token" content="{{ csrf }}"><meta name="theme-color" content="#0a1325">
   <title>莊停車場 · 管理控制台</title>
-  <link rel="stylesheet" href="{{ url_for('static',filename='style.css') }}?usb=5">
-  <script src="{{ url_for('static',filename='app.js') }}?usb=5" defer></script>
+  <link rel="stylesheet" href="{{ url_for('static',filename='style.css') }}?usb=6">
+  <script src="{{ url_for('static',filename='app.js') }}?usb=6" defer></script>
 </head>
 <body>
 <div class="shell">
@@ -21,7 +21,7 @@
       <button class="nav-item" data-page="camera"><span>▣</span> 手持鏡頭測試</button>
       <button class="nav-item" data-page="settings"><span>⚙</span> 系統設定</button>
     </nav>
-    <div class="aside-bottom"><div class="small-status"><span class="pulse"></span> Flask 監控服務</div><a href="/display" target="_blank" rel="noopener">↗ 開啟對外車位看板</a><button id="logout" class="text-button">登出管理員</button></div>
+    <div class="aside-bottom"><div class="small-status"><span class="pulse"></span> Flask 監控服務</div><a href="/display" target="_blank" rel="noopener">↗ 開啟對外車位看板</a>{% if config.PUBLIC_CONSOLE %}<span class="small-status">公開控制台 · 免密碼</span>{% else %}<button id="logout" class="text-button">登出管理員</button>{% endif %}</div>
   </aside>
   <main class="workspace">
     <header class="topbar"><button id="mobileMenu" aria-label="切換選單" class="mobile-menu">☰</button><div><div class="eyebrow">PARKING OPERATIONS</div><h1 id="pageTitle">即時總覽</h1></div><div class="top-right"><span id="modeBadge" class="pill">讀取中</span><span class="clock" id="clock">--:--:--</span></div></header>

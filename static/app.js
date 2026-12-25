@@ -87,7 +87,7 @@ $('addPlateForm').addEventListener('submit',async e=>{e.preventDefault();const r
 $('platesTable').addEventListener('click',async e=>{const plate=e.target.dataset.remove;if(plate&&confirm(`確定停用 ${plate}？`)){const r=last?.mode==='HARDWARE'?await change('/api/usb/plate',{plate,enabled:false}):await change('/api/plates/'+encodeURIComponent(plate),undefined,'DELETE');if(r)refreshPlates();}});
 $('refreshRecords').addEventListener('click',refreshRecords);
 document.querySelectorAll('.mode-choice').forEach(el=>el.addEventListener('click',async()=>{if(!last||el.dataset.mode===last.mode)return;if(confirm('切換模式前請確認閘門已關閉且通道清空。確定切換？')){await change('/api/mode',{mode:el.dataset.mode});}}));
-$('logout').addEventListener('click',async()=>{try{await api('/logout','POST');window.location.assign('/login');}catch(err){showToast(err.message,true);}});
+$('logout')?.addEventListener('click',async()=>{try{await api('/logout','POST');window.location.assign('/login');}catch(err){showToast(err.message,true);}});
 function clock(){setText('clock',new Date().toLocaleTimeString('zh-TW',{hour12:false}));}
 clock();setInterval(clock,1000);setInterval(refresh,1500);
 
