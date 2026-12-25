@@ -3,7 +3,7 @@ import re
 import secrets
 from datetime import datetime
 from sqlalchemy import Column, Integer, JSON, String, select
-from .models import Base, SystemState, utcnow
+from .models import Visit, Base, SystemState, utcnow
 from .core import DEFAULT_DEMO_PLATES, stamp
 
 class Device(Base):
@@ -13,6 +13,11 @@ class Device(Base):
     version = Column(String(40))
     current = Column(JSON, default=dict)
     command = Column(JSON, nullable=True)
+
+class PendingClear(Base):
+    __tablename__ = 'usb_pending_clear'
+    id = Column(Integer, primary_key=True)
+    data = Column(JSON)
 
 class Crossing(Base):
     __tablename__ = 'usb_crossings'
@@ -123,6 +128,28 @@ def install(app,ctl,protect,device_protect,payload):
             rows=sorted((r.data for r in db.scalars(select(Crossing))),key=lambda r:r['at'],reverse=True)
             return jsonify(items=rows)
 
+    @app.post('/api/records/clear')
+    @protect
+    def clear_records():
+        d=payload()
+        with ctl.lock,ctl.Session.begin() as db:
+            st=db.get(SystemState,1)
+            check(d.get('mode')==st.mode and d.get('confirm')=='DELETE_ALL','請確認目前模式與刪除操作')
+            check(st.gate=='CLOSED' and not any(st.sensors.get(k) for k in ('A','B')),'請等車道清空並關閘')
+            if st.mode=='HARDWARE':
+                row=dbrow(db)
+                check(fresh(st,row) and row.current.get('ready') and row.current['phase']=='CLOSED'
+                      and not db.get(PendingClear,1),'請等電腦上線並完成同步')
+                keys=list(db.scalars(select(Crossing.key)))
+                if keys:
+                    db.add(PendingClear(id=1,data=dict(id=secrets.token_hex(12),keys=keys)))
+                count=db.query(Crossing).delete()
+            else:
+                check(st.mode=='SIM','無效模式')
+                count=db.query(Visit).delete()
+            ctl.event(db,'RESET','管理員刪除進出紀錄 '+str(count)+' 筆')
+        return jsonify(ok=True,count=count)
+
     @app.post('/api/usb/match')
     @protect
     def match():
@@ -154,6 +181,7 @@ def install(app,ctl,protect,device_protect,payload):
               and isinstance(v.get('version'),str),'USB 狀態錯誤')
         v={k:v[k] for k in ('phase','direction','passed','test','remote','ride','plate','version')}
         v['boot']=d.get('boot_id')
+        v['ready']=d.get('ready') is True
         with ctl.lock:
             accepted=ctl.device_state(d)
             check(accepted.get('accepted'),'過期封包')
@@ -178,6 +206,12 @@ def install(app,ctl,protect,device_protect,payload):
                         ctl.event(db,'USB','板端命令結果 '+ack['result'])
                         row.command=None
                 event=d.get('crossing')
+                pending=db.get(PendingClear,1)
+                if pending and d.get('cleared')==pending.data['id']:
+                    db.delete(pending)
+                    pending=None
+                if pending and isinstance(event,dict) and event.get('key') in pending.data['keys']:
+                    event=None
                 saved=None
                 if event:
                     check(isinstance(event,dict) and valid_key(event.get('key')) and event.get('direction') in ('IN','OUT')
@@ -185,17 +219,34 @@ def install(app,ctl,protect,device_protect,payload):
                     datetime.strptime(event['at'],'%Y-%m-%dT%H:%M:%S.%fZ')
                     saved=event['key']
                     p=compact(event.get('plate')) if event['direction']=='IN' else ''
-                    if not db.get(Crossing,saved):
+                    existing=db.get(Crossing,saved)
+                    spot=event.get('spot')
+                    check(spot in (None,'P1','P2','P3','P4'),'車格錯誤')
+                    if existing and p and spot and existing.data['plate']==p and not existing.data.get('spot'):
+                        existing.data=dict(existing.data,spot=spot)
+                    if existing and not p and not existing.data.get('paired') and valid_key(event.get('paired')):
+                        old=db.get(Crossing,event['paired'])
+                        if (old and old.data['direction']=='IN' and existing.data['direction']=='OUT'
+                                and old.data['test']==existing.data['test'] and old.data['at']<=existing.data['at']
+                                and not old.data.get('paired')):
+                            old.data=dict(old.data,paired=saved)
+                            extra=dict(spot=spot,auto=True) if event.get('auto') and spot and old.data.get('spot')==spot else {}
+                            existing.data=dict(existing.data,paired=old.key,plate=old.data['plate'],**extra)
+                    if not existing:
                         data=dict(key=saved,at=event['at'],direction=event['direction'],test=event['test'],plate=p)
+                        if p and spot:
+                            data.update(spot=spot)
                         if not p and valid_key(event.get('paired')):
                             old=db.get(Crossing,event['paired'])
                             if (old and old.data['direction']=='IN' and old.data['test']==data['test']
                                     and old.data['at']<=data['at']
                                     and not old.data.get('paired')):
+                                if event.get('auto') and spot and old.data.get('spot')==spot:
+                                    data.update(auto=True,spot=spot)
                                 old.data=dict(old.data,paired=saved)
                                 data.update(paired=old.key,plate=old.data['plate'])
                         db.add(Crossing(key=saved,data=data))
-                        ctl.event(db,'USB',('【測試】' if data['test'] else '')+(p+' 已進場' if p else '免辨識離場，待配對'))
+                        ctl.event(db,'USB',('【測試】' if data['test'] else '')+(p+' 已進場' if p else data['plate']+' 已離場' if data['plate'] else '免辨識離場，待配對'))
                 db.flush()
                 duplicate=present(db,v['plate'],v['test'])
                 if duplicate and v['phase']=='WAIT' and (previous.get('ride'),previous.get('plate'))!=(v['ride'],v['plate']):
@@ -209,4 +260,4 @@ def install(app,ctl,protect,device_protect,payload):
                     row.command=None
                     cmd=None
                 return jsonify(accepted=True,version=row.version,plates=row.plates,command=cmd,saved=saved,
-                               restore=restore,duplicate=duplicate,pairs=pairs,ride=v['ride'],plate=v['plate'])
+                               clear=pending.data if pending else None,restore=restore,duplicate=duplicate,pairs=pairs,ride=v['ride'],plate=v['plate'])

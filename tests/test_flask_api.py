@@ -162,3 +162,17 @@ def test_duplicate_wait_and_verified_exit(client):
     assert client.post('/api/usb/match',headers=admin,json=dict(entry=entry['key'],exit=out['key'])).status_code==200
     assert not sync()['duplicate']
     assert client.post('/api/usb/control',json=cmd,headers=admin).status_code==200
+
+
+def test_clear_sim_records_only(client):
+    headers=authenticate(client)
+    from parking.models import Visit,Plate,utcnow
+    ctl=client.application.extensions['parking_controller']
+    with ctl.Session.begin() as db:
+        db.add(Visit(plate='ABC-1234',entered_at=utcnow()))
+        before=db.query(Plate).count()
+    result=client.post('/api/records/clear',headers=headers,json=dict(mode='SIM',confirm='DELETE_ALL'))
+    assert result.json['count']>=1
+    with ctl.Session() as db:
+        assert db.query(Visit).count()==0
+        assert db.query(Plate).count()==before>0

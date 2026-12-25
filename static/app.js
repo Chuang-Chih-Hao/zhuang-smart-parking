@@ -136,6 +136,21 @@ async function hardwarePlates(u){
     $('platesTable').innerHTML=Object.entries(u.plates).map(([p,x])=>'<tr><td>'+escapeHtml(fmt(p))+'</td><td>'+escapeHtml(x.note)+'</td><td>'+(x.enabled?'啟用':'停用')+'</td><td>'+(x.enabled?'<button class="tiny danger" data-remove="'+escapeHtml(p)+'">停用</button>':'輸入車號可重新啟用')+'</td></tr>').join('')||'<tr><td colspan="4">等待設備初始化</td></tr>';
   }catch(e){showToast(e.message,true);}
 }
+$('clearRecords').onclick=async()=>{
+  const mode=last?.mode;
+  if(!mode)return;
+  const label=mode==='HARDWARE'?'實體模式（含測試及電腦同步紀錄）':'模擬模式';
+  if(!confirm('確定刪除'+label+'的全部進出紀錄？在場車牌、車格配對與重複進場限制也會清除。白名單及系統事件會保留。此操作無法復原。'))return;
+  $('clearRecords').disabled=true;
+  try{
+    const result=await change('/api/records/clear',{mode,confirm:'DELETE_ALL'});
+    if(result){
+      historyView=null;
+      await refreshRecords();
+      showToast('已刪除 '+result.count+' 筆進出紀錄');
+    }
+  }finally{$('clearRecords').disabled=false;}
+};
 async function hardwareRecords(){
   try{
     const {items}=await api('/api/usb/history');
@@ -143,7 +158,7 @@ async function hardwareRecords(){
     if(sig===historyView)return;
     historyView=sig;
     const options=r=>items.filter(x=>x.direction==='IN'&&!x.paired&&x.test===r.test&&x.at<=r.at).map(x=>'<option value="'+x.key+'">'+escapeHtml(fmt(x.plate))+' '+dateText(x.at)+'</option>').join('');
-    $('usbHistory').innerHTML='<div class="table-wrap"><table><thead><tr><th>時間</th><th>方向</th><th>車牌</th><th>來源</th><th>配對</th></tr></thead><tbody>'+items.map(r=>'<tr><td>'+dateText(r.at)+'</td><td>'+(r.direction==='IN'?'進場':'離場')+'</td><td>'+escapeHtml(fmt(r.plate))+'</td><td>'+(r.test?'測試':'實體')+'</td><td>'+(r.paired?'已配對 · '+dateText(items.find(x=>x.key===r.paired)?.at):r.direction==='IN'?'待確認離場':'<select aria-label="選擇進場車牌"><option value="">未確認</option>'+options(r)+'</select> <button class="tiny" data-pair="'+r.key+'">確認配對</button>')+'</td></tr>').join('')+'</tbody></table></div>'+(items.length?'':'尚無完成通行紀錄');
+    $('usbHistory').innerHTML='<div class="table-wrap"><table><thead><tr><th>時間</th><th>方向</th><th>車牌</th><th>停車格</th><th>來源</th><th>配對</th></tr></thead><tbody>'+items.map(r=>'<tr><td>'+dateText(r.at)+'</td><td>'+(r.direction==='IN'?'進場':'離場')+'</td><td>'+escapeHtml(fmt(r.plate))+'</td><td>'+escapeHtml(r.spot||'—')+'</td><td>'+(r.test?'測試':'實體')+'</td><td>'+(r.paired?(r.auto?'車格自動配對 · ':'已配對 · ')+dateText(items.find(x=>x.key===r.paired)?.at):r.direction==='IN'?'待確認離場':'<select aria-label="選擇進場車牌"><option value="">未確認</option>'+options(r)+'</select> <button class="tiny" data-pair="'+r.key+'">確認配對</button>')+'</td></tr>').join('')+'</tbody></table></div>'+(items.length?'':'尚無完成通行紀錄');
   }catch(e){showToast(e.message,true);}
 }
 $('usbHistory').onclick=async e=>{
