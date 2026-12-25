@@ -18,7 +18,11 @@
 
 #simTools[hidden],#openSim[hidden]{display:none!important}
 .sim-banner,#simResult{padding:12px 16px;background:#123139;color:#93eedb;border-radius:9px;margin:12px 0;line-height:1.6}
-.sim-banner a{color:#d7fff4;text-decoration:underline}
+.sim-banner{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+#backHardware{display:inline-flex;align-items:center;justify-content:center;text-decoration:none;white-space:nowrap;min-height:44px;font-weight:700}
+.hardware-link{display:block;color:#91eedb;padding:14px 12px;font-size:14px;text-decoration:none;border-radius:9px}
+.hardware-link:hover,.hardware-link:focus-visible{background:#164147}
+@media(max-width:650px){#backHardware{width:100%}}
 #openSim .btn{margin:16px;text-decoration:none}
 .sim-auto{margin-bottom:22px}
 .sim-actions{display:grid;grid-template-columns:1fr 1fr;gap:20px}

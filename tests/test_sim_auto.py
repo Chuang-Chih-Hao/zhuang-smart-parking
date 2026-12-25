@@ -126,6 +126,8 @@ def test_site_isolation(tmp_path):
     c=site.test_client()
     page=c.get('/sim/')
     assert b'/sim/static/app.js' in page.data
+    assert '切回 HARDWARE' in page.get_data(as_text=True)
+    assert b'id="backHardware" class="btn primary" href="/"' in page.data
     assert c.get('/api/status').status_code==401
     assert c.get('/sim/api/status').json['mode']=='SIM'
     assert c.post('/sim/api/sim/auto',json={}).status_code==403

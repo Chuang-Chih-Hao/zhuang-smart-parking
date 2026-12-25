@@ -9,6 +9,8 @@
 
 ## 一分鐘體驗模擬進出場
 
+在 SIM 任一頁按上方 **「↩ 切回 HARDWARE」** 即可返回主控制台。此按鈕只切換頁面，不會清空模擬資料或向閘門發送指令。
+
 [開啟獨立 SIM 測試區](https://zhuang-smart-parking.onrender.com/sim/) · [模擬剩餘車位看板](https://zhuang-smart-parking.onrender.com/sim/display)
 
 1. 在「白名單車牌」選擇尚未在場的車，例如 AMH-8306，按 **模擬進場**。系統驗證後模擬 A → B，從 P1 起找第一個空格，記錄車牌並自動關閘。
