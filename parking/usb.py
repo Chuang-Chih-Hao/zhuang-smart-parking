@@ -67,10 +67,27 @@ def install(app,ctl,protect,device_protect,payload):
             st=db.get(SystemState,1)
             row=dbrow(db)
             v=row.current
-            return jsonify(online=fresh(st,row),current=v,plates=row.plates,
+            parked={}
+            for spot,key in v.get('owners',{}).items():
+                record=db.get(Crossing,key)
+                if (record and st.sensors.get(spot) and record.data.get('spot')==spot
+                        and record.data['direction']=='IN' and not record.data.get('paired')):
+                    parked[spot]=record.data['plate']
+            return jsonify(online=fresh(st,row),current=v,plates=row.plates,parked=parked,
                            duplicate=present(db,v.get('plate'),v.get('test')),
                            synced=bool(row.version and row.current.get('version')==row.version),
                            pending=bool(row.command and row.command['expires']>stamp(utcnow())))
+
+    @app.post('/api/usb/screen')
+    @protect
+    def screen():
+        enabled=payload().get('enabled')
+        check(type(enabled) is bool,'請選擇開關狀態')
+        with ctl.lock,ctl.Session.begin() as db:
+            row=dbrow(db)
+            check(fresh(db.get(SystemState,1),row) and row.current.get('screen'),'請先連接手持鏡頭程式')
+            row.current=dict(row.current,display_request=dict(id=secrets.token_hex(12),enabled=enabled))
+        return jsonify(ok=True)
 
     @app.post('/api/usb/plate')
     @protect
@@ -182,6 +199,13 @@ def install(app,ctl,protect,device_protect,payload):
         v={k:v[k] for k in ('phase','direction','passed','test','remote','ride','plate','version')}
         v['boot']=d.get('boot_id')
         v['ready']=d.get('ready') is True
+        owners=d.get('owners',{})
+        check(isinstance(owners,dict) and all(k in ('P1','P2','P3','P4') and valid_key(x)
+              for k,x in owners.items()),'車位資料錯誤')
+        v['owners']=owners
+        screen=d.get('screen')
+        if isinstance(screen,dict) and type(screen.get('visible')) is bool:
+            v['screen']=dict(visible=screen['visible'],id=screen.get('id',''))
         with ctl.lock:
             accepted=ctl.device_state(d)
             check(accepted.get('accepted'),'過期封包')
@@ -199,6 +223,9 @@ def install(app,ctl,protect,device_protect,payload):
                 if row.current.get('boot')!=v['boot']:
                     row.command=None
                 previous=row.current
+                request=previous.get('display_request')
+                if request and previous.get('boot')==v['boot'] and screen and request['id']!=screen.get('id'):
+                    v['display_request']=request
                 row.current=v
                 ack=d.get('ack')
                 if isinstance(ack,dict) and ack.get('result') in ('OPEN','CLOSE','FAILED'):
@@ -222,8 +249,14 @@ def install(app,ctl,protect,device_protect,payload):
                     existing=db.get(Crossing,saved)
                     spot=event.get('spot')
                     check(spot in (None,'P1','P2','P3','P4'),'車格錯誤')
-                    if existing and p and spot and existing.data['plate']==p and not existing.data.get('spot'):
-                        existing.data=dict(existing.data,spot=spot)
+                    route=event.get('route',[spot] if spot else [])
+                    check(isinstance(route,list) and len(route)<=100 and all(x in ('P1','P2','P3','P4') for x in route)
+                          and (not route or route[-1]==spot),'車格路徑錯誤')
+                    if existing and p and spot and existing.data['plate']==p and not existing.data.get('paired'):
+                        before=existing.data.get('spot')
+                        if before and before!=spot:
+                            ctl.event(db,'MOVE',p+' 移車 '+before+' → '+spot)
+                        existing.data=dict(existing.data,spot=spot,route=route)
                     if existing and not p and not existing.data.get('paired') and valid_key(event.get('paired')):
                         old=db.get(Crossing,event['paired'])
                         if (old and old.data['direction']=='IN' and existing.data['direction']=='OUT'
@@ -235,7 +268,7 @@ def install(app,ctl,protect,device_protect,payload):
                     if not existing:
                         data=dict(key=saved,at=event['at'],direction=event['direction'],test=event['test'],plate=p)
                         if p and spot:
-                            data.update(spot=spot)
+                            data.update(spot=spot,route=route)
                         if not p and valid_key(event.get('paired')):
                             old=db.get(Crossing,event['paired'])
                             if (old and old.data['direction']=='IN' and old.data['test']==data['test']
@@ -246,11 +279,15 @@ def install(app,ctl,protect,device_protect,payload):
                                 old.data=dict(old.data,paired=saved)
                                 data.update(paired=old.key,plate=old.data['plate'])
                         db.add(Crossing(key=saved,data=data))
-                        ctl.event(db,'USB',('【測試】' if data['test'] else '')+(p+' 已進場' if p else data['plate']+' 已離場' if data['plate'] else '免辨識離場，待配對'))
+                        if (utcnow()-datetime.strptime(event['at'],'%Y-%m-%dT%H:%M:%S.%fZ')).total_seconds()<30:
+                            ctl.event(db,'PASS',('【測試】' if data['test'] else '')+(p+' 已進場' if p else data['plate']+' 已離場' if data['plate'] else '車輛已離場，待確認車牌'))
                 db.flush()
                 duplicate=present(db,v['plate'],v['test'])
                 if duplicate and v['phase']=='WAIT' and (previous.get('ride'),previous.get('plate'))!=(v['ride'],v['plate']):
                     ctl.event(db,'ALERT',v['plate']+' 重複進入，不能進入')
+                elif (v['phase']=='WAIT' and v['plate'] and not row.plates.get(v['plate'],{}).get('enabled')
+                      and (previous.get('ride'),previous.get('plate'))!=(v['ride'],v['plate'])):
+                    ctl.event(db,'ALERT',v['plate']+' 非白名單，禁止進入')
                 pairs={x['key']:x['paired'] for x in db.scalars(select(Crossing.data))
                        if x['direction']=='OUT' and x.get('paired')}
                 cmd=row.command
@@ -259,5 +296,5 @@ def install(app,ctl,protect,device_protect,payload):
                             (duplicate or v['phase']!='WAIT' or cmd['plate']!=v['plate'] or not row.plates.get(v['plate'],{}).get('enabled')))):
                     row.command=None
                     cmd=None
-                return jsonify(accepted=True,version=row.version,plates=row.plates,command=cmd,saved=saved,
+                return jsonify(accepted=True,screen=v.get('display_request'),version=row.version,plates=row.plates,command=cmd,saved=saved,
                                clear=pending.data if pending else None,restore=restore,duplicate=duplicate,pairs=pairs,ride=v['ride'],plate=v['plate'])

@@ -8,3 +8,10 @@
 .btn.danger-reset{border-color:#a35760;background:#492b36;color:#ffc5cc}
 
 #duplicateNotice:not(.hidden){display:block;background:#fff0ed;color:#991b1b;border:2px solid #dc2626;padding:14px;font-weight:700;font-size:1.1rem;border-radius:10px;margin:12px 0}
+
+#liveNotices{position:fixed;z-index:1200;top:76px;right:18px;pointer-events:none;max-width:90vw}
+.pass-note{background:#113632;color:#adf6de;border:1px solid #3cb895;padding:14px 22px;border-radius:12px;margin:7px 0;font-weight:700;box-shadow:0 5px 18px #0005}
+.pass-note.rejected{color:#ffd7d9;background:#492330;border-color:#ef7783}
+.space.busy .space-state{font-weight:700;font-size:clamp(11px,1.25vw,16px);white-space:nowrap}
+#screenToggle[aria-checked=true]{background:#7a3242;color:white}
+#screenStatus{padding:0 18px}
