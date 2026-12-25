@@ -100,20 +100,24 @@ function paintUsb(s){
   }
   $('usbHistory').hidden=!hw;
   $('recordsTable').closest('.panel').hidden=hw;
-  if(!hw){usb=null;setText('usbSync','');return;}
+  if(!hw){$('duplicateNotice').classList.add('hidden');usb=null;setText('usbSync','');return;}
   if(currentPage==='records')hardwareRecords();
   api('/api/usb').then(u=>{
     if(last!==s)return;
     usb=u;
     const v=u.current;
+    const denied=u.duplicate && v.phase==='WAIT';
+    $('duplicateNotice').classList.toggle('hidden',!denied);
+    setText('duplicateNotice',denied?fmt(v.plate)+'　重複進入，不能進入':'');
+    if(denied)setText('passPhase','重複進入，不能進入');
     setText('usbMode',!u.online?'USB 離線':v.test?'測試模式 · 模擬攝影機，閘桿會實際動作':'實體攝影機');
     setText('usbRead',(v.phase||'等待回報')+' · '+fmt(v.plate)+' · '+(u.pending?'命令處理中':v.passed?'已通過對側':''));
     setText('usbSync',!u.online?'裝置離線':u.synced?'ESP32 已確認白名單':'等待 ESP32 同步名單');
-    $('usbOpen').disabled=!(u.online && !u.pending && u.synced && v.phase==='WAIT' && u.plates[v.plate]?.enabled && s.available>0 && s.sensors.A && !s.sensors.B);
+    $('usbOpen').disabled=!(u.online && !u.duplicate && !u.pending && u.synced && v.phase==='WAIT' && u.plates[v.plate]?.enabled && s.available>0 && s.sensors.A && !s.sensors.B);
     $('usbClose').disabled=!(u.online && !u.pending && v.remote && v.phase==='OPEN' && v.passed && !s.sensors.A && !s.sensors.B);
     if(currentPage==='vehicles' && lastVersion!==JSON.stringify(u.plates))hardwarePlates(u);
     const ack=s.events.find(e=>e.kind==='USB'||e.kind==='COMMAND');
-    if(ack)setText('usbResponse',dateText(ack.at)+' · '+ack.message);
+    setText('usbResponse',!denied && ack?dateText(ack.at)+' · '+ack.message:'');
   }).catch(()=>{usb=null;$('usbOpen').disabled=$('usbClose').disabled=true;setText('usbMode','連線中斷');});
 }
 for(const [id,action] of [['usbOpen','OPEN'],['usbClose','CLOSE']]){

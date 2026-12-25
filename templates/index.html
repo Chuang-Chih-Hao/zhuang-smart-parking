@@ -4,8 +4,8 @@
   <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="csrf-token" content="{{ csrf }}"><meta name="theme-color" content="#0a1325">
   <title>莊停車場 · 管理控制台</title>
-  <link rel="stylesheet" href="{{ url_for('static',filename='style.css') }}">
-  <script src="{{ url_for('static',filename='app.js') }}?usb=2" defer></script>
+  <link rel="stylesheet" href="{{ url_for('static',filename='style.css') }}?usb=3">
+  <script src="{{ url_for('static',filename='app.js') }}?usb=3" defer></script>
 </head>
 <body>
 <div class="shell">
@@ -24,6 +24,7 @@
   </aside>
   <main class="workspace">
     <header class="topbar"><button id="mobileMenu" aria-label="切換選單" class="mobile-menu">☰</button><div><div class="eyebrow">PARKING OPERATIONS</div><h1 id="pageTitle">即時總覽</h1></div><div class="top-right"><span id="modeBadge" class="pill">讀取中</span><span class="clock" id="clock">--:--:--</span></div></header>
+    <div class="inline-warning hidden" role="alert" id="duplicateNotice"></div>
     <div id="toast" class="toast" role="status" aria-live="polite"></div>
     <section id="page-overview" class="page active">
       <div class="headline"><div><h2>停車場運作概況</h2><p>即時掌握停車位占用、通道安全與系統狀態</p></div><span class="softlabel" id="syncInfo">● 資料讀取中</span></div>
@@ -31,7 +32,7 @@
         <div class="metric"><span class="metric-label">總車位 <span class="metric-icon">▦</span></span><strong id="totalSpaces">4</strong><small>固定容量</small></div>
         <div class="metric accent"><span class="metric-label">剩餘車位 <span class="metric-icon">◈</span></span><strong id="available">--</strong><small>實體依四格感測器計算</small></div>
         <div class="metric"><span class="metric-label">實體占用 <span class="metric-icon">▣</span></span><strong id="occupied">--</strong><small>P1～P4 感測結果</small></div>
-        <div class="metric"><span class="metric-label">未配對進場 <span class="metric-icon">▤</span></span><strong id="activeVisits">--</strong><small>實體不含測試紀錄</small></div>
+        <div class="metric"><span class="metric-label">在場車牌數 <span class="metric-icon">▤</span></span><strong id="activeVisits">--</strong><small>實體不含測試紀錄</small></div>
       </div>
       <div class="content-grid">
         <div class="panel parking-panel"><div class="panel-head"><div><h3>車位配置圖</h3><p>四格車位 · 點擊車位可在模擬模式切換</p></div><span class="legend"><i class="dot green"></i> 空位 <i class="dot red"></i> 已占用</span></div>

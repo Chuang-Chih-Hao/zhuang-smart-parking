@@ -134,3 +134,31 @@ def test_usb_revoke(client):
     assert client.post('/api/usb/control',headers=headers,json=cmd).status_code==400
     assert client.get('/api/usb/history').json['items']==[]
     assert 'XYZ' not in client.get('/api/public/status').text
+
+def test_duplicate_wait_and_verified_exit(client):
+    admin=authenticate(client)
+    assert client.post('/api/mode',json={'mode':'HARDWARE'},headers=admin).status_code==200
+    data=dict(boot_id='testboot13',gate='CLOSED',sequence=1,
+              sensors=dict(P1=False,P2=False,P3=False,P4=False,A=True,B=False),
+              seed={'XYZ9876':dict(enabled=True,note='test')},
+              usb=dict(phase='WAIT',direction='-',ride='f'*20,plate='XYZ9876',passed=False,
+                       test=False,remote=False,version=''))
+    def sync(event=None):
+        data['crossing']=event
+        res=client.post('/api/usb/sync',headers={'Authorization':'Bearer test-device-token'},json=data)
+        assert res.status_code==200,res.json
+        data['sequence']+=1
+        data['usb']['version']=res.json['version']
+        return res.json
+    entry=dict(key='a'*20,plate='XYZ9876',direction='IN',at='2026-12-25T12:00:00.000000Z',test=False)
+    out=dict(key='b'*20,plate='',direction='OUT',at='2026-12-25T12:01:00.000000Z',test=False)
+    assert sync(entry)['duplicate']
+    assert sync(entry)['duplicate']
+    assert sync(out)['duplicate']
+    assert client.get('/api/usb').json['duplicate']
+    cmd=dict(action='OPEN',ride='f'*20,plate='XYZ9876')
+    assert '重複進入' in client.post('/api/usb/control',json=cmd,headers=admin).json['error']
+    assert len(client.get('/api/usb/history').json['items'])==2
+    assert client.post('/api/usb/match',headers=admin,json=dict(entry=entry['key'],exit=out['key'])).status_code==200
+    assert not sync()['duplicate']
+    assert client.post('/api/usb/control',json=cmd,headers=admin).status_code==200

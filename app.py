@@ -145,8 +145,8 @@ def create_app(test_config=None):
                     v=dev.current
                     s.update(phase=v['phase'],direction={'IN':'ENTRY','OUT':'EXIT'}.get(v['direction']),
                              last_plate=v['plate'],permit_plate=v['plate'] if v['remote'] else None)
-                s.update(active_visits=sum(1 for r in db.scalars(select(Crossing)) if
-                        r.data['direction']=='IN' and not r.data.get('paired') and not r.data['test']),mismatch=False)
+                s.update(active_visits=len({r.data['plate'] for r in db.scalars(select(Crossing)) if
+                        r.data['direction']=='IN' and not r.data.get('paired') and not r.data['test']}),mismatch=False)
         return jsonify(s)
 
     @app.get('/api/plates')

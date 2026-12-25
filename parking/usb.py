@@ -32,6 +32,13 @@ def compact(v):
 def valid_key(v):
     return isinstance(v,str) and re.fullmatch('[a-f0-9]{20,40}',v)
 
+def present(db, plate, test):
+    if not plate:
+        return False
+    return any(x['direction']=='IN' and x['plate']==plate and x['test']==test
+               and not x.get('paired')
+               for x in db.scalars(select(Crossing.data)))
+
 def dbrow(db):
     row=db.get(Device,1)
     if row is None:
@@ -54,7 +61,9 @@ def install(app,ctl,protect,device_protect,payload):
         with ctl.lock,ctl.Session.begin() as db:
             st=db.get(SystemState,1)
             row=dbrow(db)
-            return jsonify(online=fresh(st,row),current=row.current,plates=row.plates,
+            v=row.current
+            return jsonify(online=fresh(st,row),current=v,plates=row.plates,
+                           duplicate=present(db,v.get('plate'),v.get('test')),
                            synced=bool(row.version and row.current.get('version')==row.version),
                            pending=bool(row.command and row.command['expires']>stamp(utcnow())))
 
@@ -93,6 +102,7 @@ def install(app,ctl,protect,device_protect,payload):
             check(not row.command or row.command['expires']<=stamp(utcnow()),'前一命令處理中')
             if action=='OPEN':
                 p=compact(d.get('plate'))
+                check(not present(db,p,v['test']),'重複進入，不能進入')
                 check(v['phase']=='WAIT' and v['plate']==p and st.sensors['A'] and not st.sensors['B'],'入口或辨識結果不符')
                 check(row.version and row.version==v['version'] and row.plates.get(p,{}).get('enabled'),'名單未同步或未獲授權')
                 check(not all(st.sensors['P'+str(i)] for i in range(1,5)),'已滿位')
@@ -160,6 +170,7 @@ def install(app,ctl,protect,device_protect,payload):
                     row.version=secrets.token_hex(12)
                 if row.current.get('boot')!=v['boot']:
                     row.command=None
+                previous=row.current
                 row.current=v
                 ack=d.get('ack')
                 if isinstance(ack,dict) and ack.get('result') in ('OPEN','CLOSE','FAILED'):
@@ -176,12 +187,26 @@ def install(app,ctl,protect,device_protect,payload):
                     p=compact(event.get('plate')) if event['direction']=='IN' else ''
                     if not db.get(Crossing,saved):
                         data=dict(key=saved,at=event['at'],direction=event['direction'],test=event['test'],plate=p)
+                        if not p and valid_key(event.get('paired')):
+                            old=db.get(Crossing,event['paired'])
+                            if (old and old.data['direction']=='IN' and old.data['test']==data['test']
+                                    and old.data['at']<=data['at']
+                                    and not old.data.get('paired')):
+                                old.data=dict(old.data,paired=saved)
+                                data.update(paired=old.key,plate=old.data['plate'])
                         db.add(Crossing(key=saved,data=data))
                         ctl.event(db,'USB',('【測試】' if data['test'] else '')+(p+' 已進場' if p else '免辨識離場，待配對'))
+                db.flush()
+                duplicate=present(db,v['plate'],v['test'])
+                if duplicate and v['phase']=='WAIT' and (previous.get('ride'),previous.get('plate'))!=(v['ride'],v['plate']):
+                    ctl.event(db,'ALERT',v['plate']+' 重複進入，不能進入')
+                pairs={x['key']:x['paired'] for x in db.scalars(select(Crossing.data))
+                       if x['direction']=='OUT' and x.get('paired')}
                 cmd=row.command
                 if cmd and (cmd['expires']<=stamp(utcnow()) or cmd['ride']!=v['ride'] or
                             cmd['version']!=row.version or (cmd['action']=='OPEN' and
-                            (v['phase']!='WAIT' or cmd['plate']!=v['plate'] or not row.plates.get(v['plate'],{}).get('enabled')))):
+                            (duplicate or v['phase']!='WAIT' or cmd['plate']!=v['plate'] or not row.plates.get(v['plate'],{}).get('enabled')))):
                     row.command=None
                     cmd=None
-                return jsonify(accepted=True,version=row.version,plates=row.plates,command=cmd,saved=saved,restore=restore)
+                return jsonify(accepted=True,version=row.version,plates=row.plates,command=cmd,saved=saved,
+                               restore=restore,duplicate=duplicate,pairs=pairs,ride=v['ride'],plate=v['plate'])
