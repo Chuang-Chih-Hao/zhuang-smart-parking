@@ -198,6 +198,12 @@ def create_app(test_config=None):
         controller.sim_sensor(data.get('sensor'),data.get('detected'))
         return jsonify(ok=True)
 
+    @app.post('/api/sim/cancel')
+    @protect
+    def sim_cancel():
+        controller.cancel_sim_passage(payload().get('passage'))
+        return jsonify(ok=True)
+
     @app.post('/api/sim/reset')
     @protect
     def sim_reset():

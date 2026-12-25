@@ -4,8 +4,8 @@
   <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="csrf-token" content="{{ csrf }}"><meta name="theme-color" content="#0a1325">
   <title>莊停車場 · 管理控制台</title>
-  <link rel="stylesheet" href="{{ url_for('static',filename='style.css') }}?usb=8">
-  <script src="{{ url_for('static',filename='app.js') }}?usb=8" defer></script>
+  <link rel="stylesheet" href="{{ url_for('static',filename='style.css') }}?usb=9">
+  <script src="{{ url_for('static',filename='app.js') }}?usb=9" defer></script>
 </head>
 <body>
 <div class="shell">
@@ -55,7 +55,7 @@
 <div class="notice"><strong id="usbMode">等待 USB 連線</strong><p id="usbRead">等待入口車輛</p><p>須保持入口觸發。遠端開啟後，通過對側且兩側清空滿 2 秒才可落桿。未手動關閉時，清空滿 12 秒自動關閉。</p></div>
 <div class="action-row"><button class="btn primary" id="usbOpen" disabled>核准本次開閘</button><button class="btn muted" id="usbClose" disabled>確認車道清空並關閘</button></div>
 <p id="usbResponse" role="status"></p></div>
-<div class="action-row"><button id="authorize" class="btn primary">① 驗證車牌</button><button id="gateOpen" class="btn">② 開啟閘門</button><button id="completeSimPassage" class="btn primary" disabled>③ 完成模擬通行並記錄</button><button id="gateClose" class="btn muted">安全關閘</button></div><div class="hint">模擬模式：先觸發 A（進場）或 B（離場）→ 驗證白名單車牌 → 開閘 → 按「完成模擬通行並記錄」後自動關閘。也可手動觸發另一側感測器並清空 A/B，結果相同。<strong>必須完成通行才會新增進出紀錄；單純驗證與開閘不會記錄。</strong> 未授權車牌無法開閘。</div></div>
+<div class="action-row"><button id="authorize" class="btn primary">① 驗證車牌</button><button id="gateOpen" class="btn">② 開啟閘門</button><button id="completeSimPassage" class="btn primary" disabled>③ 完成模擬通行並記錄</button><button id="cancelPassage" class="btn muted" disabled>取消本次通行</button></div><div class="hint">模擬模式：先觸發 A（進場）或 B（離場）→ 驗證白名單車牌 → 開閘 → 按「完成模擬通行並記錄」後自動關閘。也可手動觸發另一側感測器並清空 A/B，結果相同。<strong>必須完成通行才會新增進出紀錄；單純驗證與開閘不會記錄。</strong> 通行完成前可按「取消本次通行」，清空 A、B 並關閘，不會新增進出紀錄。</div></div>
       <div class="panel"><div class="panel-head"><h3>目前通行資訊</h3></div><div class="detail-list"><div>推定方向 <b id="passDirection">--</b></div><div>流程階段 <b id="passPhase">--</b></div><div>授權車牌 <b id="permitPlate">--</b></div><div>最近辨識 <b id="lastPlate">--</b></div></div><div id="passAlert" class="inline-warning hidden"></div><div id="gateLockNotice" class="inline-warning">🔒 尚未通過白名單驗證：閘門保持關閉。</div><div class="notice"><strong>安全原則</strong><p>SG90 沒有角度回授。請在現場確認車道清空，勿只依賴畫面。閘門狀態為板端指令。</p></div></div></div>
     </section>
     <section id="page-sim" class="page">
@@ -77,7 +77,7 @@
         <div class="panel"><div class="panel-head"><h3>手動感測器</h3><span class="softlabel" id="simGate"></span></div>
           <div id="sensorButtons" class="sensor-grid"></div>
           <div class="hint">進場先觸發 A，離場先觸發 B。保持觸發，前往通道監控驗證車牌並開閘。再按完成通行，或觸發對側後清空兩側。未觸發對側就清空代表取消。</div>
-          <div class="action-row"><button id="simPass" class="btn primary">前往通道監控</button><button id="resetSim" class="btn muted">重設感測器</button><button id="resetAllSim" class="btn muted danger-reset">清空所有模擬資料</button></div>
+          <div class="action-row"><button id="simPass" class="btn primary">前往通道監控</button><button class="btn muted" id="cancelSensorPassage" disabled>取消本次通行</button><button id="resetSim" class="btn muted">重設感測器</button><button id="resetAllSim" class="btn muted danger-reset">清空所有模擬資料</button></div>
           <div class="hint">重設保留已配對車格及進出紀錄。清空會移除所有模擬紀錄與自訂名單，恢復十組預設車牌。</div>
         </div>
       </div>

@@ -170,3 +170,54 @@ def test_legacy_active_without_spot(tmp_path):
     c.sim_auto('EXIT','ABC-1234')
     assert c.status()['available']==4
     c.engine.dispose()
+
+
+@pytest.mark.parametrize('first', ['A','B'])
+@pytest.mark.parametrize('stage', ['waiting','authorized','open','crossing','partial','alert'])
+def test_cancel_preserves_visits_and_sensors(ctl,first,stage):
+    ctl.sim_auto('ENTRY','AMH8306')
+    ctl.sim_sensor('P4',True)
+    before=ctl.status()
+    second='B' if first=='A' else 'A'
+    ctl.sim_sensor(first,True)
+    if stage not in ('waiting','alert'):
+        ctl.authorize('ABC1234' if first=='A' else 'AMH8306')
+    if stage in ('open','crossing','partial'):
+        ctl.gate_action('OPEN')
+    if stage in ('alert','crossing','partial'):
+        ctl.sim_sensor(second,True)
+    if stage=='partial':
+        ctl.sim_sensor(first,False)
+    token=ctl.status()['sim_passage']
+    ctl.cancel_sim_passage(token)
+    after=ctl.status()
+    clean(after)
+    assert not after['alert'] and not after['sim_passage']
+    assert after['sensors']==before['sensors']
+    assert after['sim_parked']==before['sim_parked']
+    assert len(ctl.records())==1 and not ctl.records()[0]['left_at']
+    ctl.sim_sensor(second,True)
+    with pytest.raises(ValueError,match='已變更'):
+        ctl.cancel_sim_passage(token)
+    assert ctl.status()['sensors'][second]
+
+def test_cancel_endpoint_and_hardware_guard(tmp_path):
+    app=create_app(dict(TESTING=True,APP_ENV='development',PUBLIC_CONSOLE=True,
+                        DATABASE_URL='sqlite:///'+(tmp_path/'cancel.db').as_posix()))
+    c=app.test_client()
+    ctl=app.extensions['parking_controller']
+    c.get('/')
+    with c.session_transaction() as sess:
+        h={'X-CSRF-Token':sess['csrf']}
+    ctl.sim_sensor('A',True)
+    data={'passage':c.get('/api/status').json['sim_passage']}
+    assert c.post('/api/sim/cancel',json=data).status_code==403
+    assert c.post('/api/sim/cancel',json=data,headers=h).status_code==200
+    assert c.post('/api/sim/cancel',json=data,headers=h).status_code==400
+    ctl.mode('HARDWARE')
+    before=ctl.status()
+    assert c.post('/api/sim/cancel',json=data,headers=h).status_code==400
+    assert ctl.status()==before
+    with ctl.Session() as db:
+        assert db.query(DeviceCommand).count()==0
+    ctl.engine.dispose()

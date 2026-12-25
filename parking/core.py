@@ -128,6 +128,7 @@ class ParkingController:
             sim={}
             if st.mode=='SIM':
                 sim=dict(sim_parked=self.sim_parked(db),
+                         sim_passage=st.started_at.isoformat() if st.started_at else None,
                          sim_plates=list(db.scalars(select(Plate.plate).where(Plate.enabled.is_(True)).order_by(Plate.plate))))
             return {**sim,
                 'mode': st.mode, 'gate': st.gate, 'sensors': dict(st.sensors),
@@ -202,6 +203,22 @@ class ParkingController:
             st.alert=None
             self.clear_passage(st)
             self.event(db,'MODE',f'已切換為 {mode} 模式')
+
+    def cancel_sim_passage(self, passage):
+        with self.lock,self.Session.begin() as db:
+            st=db.get(SystemState,1)
+            if st.mode!='SIM':
+                raise ValueError('只有模擬模式可以取消通行')
+            if st.phase=='IDLE' or not st.started_at:
+                raise ValueError('目前沒有進行中的模擬通行')
+            if passage!=st.started_at.isoformat():
+                raise ValueError('通行已變更，請確認目前狀態')
+            # Do not replay sensor edges here. Clearing a crossing normally writes a Visit.
+            st.sensors={**st.sensors,'A':False,'B':False}
+            st.gate='CLOSED'
+            st.alert=None
+            self.clear_passage(st)
+            self.event(db,'SIM','已取消本次通行，模擬閘門已關閉')
 
     def reset_sim(self):
         with self.lock, self.Session.begin() as db:

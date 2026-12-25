@@ -29,6 +29,7 @@ function paint(s) {
   last = s;
   paintUsb(s);
   paintSim(s);
+  updateCancel(s);
   notifyPassages(s.events);
   setText('modeBadge',s.mode==='SIM'?'◈ 模擬模式':s.device_online?'● ESP32 已連線':'● ESP32 離線');
   $('modeBadge').className='pill '+(s.mode==='SIM'?'sim':s.device_online?'good':'bad');
@@ -80,7 +81,31 @@ $('completeSimPassage').addEventListener('click',async()=>{
     showToast(result.plate+(result.direction==='ENTRY'?' 進場':' 離場')+'已完成，進出紀錄已儲存');
   }
 });
-$('gateClose').addEventListener('click',async()=>{const r=await change('/api/gate/close',{});if(r)showToast('關閘操作已送出');});
+const cancelButtons=[$('cancelPassage'),$('cancelSensorPassage')];
+let cancelling=false;
+function updateCancel(s){
+  for(const btn of cancelButtons){
+    btn.disabled=cancelling || s.mode!=='SIM' || !s.sim_passage || s.phase==='IDLE';
+  }
+}
+async function cancelPassage(){
+  if(cancelling || last?.mode!=='SIM' || !last.sim_passage)return;
+  cancelling=true;
+  updateCancel(last);
+  try{
+    await api('/api/sim/cancel','POST',{passage:last.sim_passage});
+    $('passPlate').value='';
+    const msg='已取消本次通行，A、B 已清空，閘門已關閉。進出紀錄不變。';
+    simFeedback(msg);
+    showToast(msg);
+  }catch(err){showToast(err.message,true);}
+  finally{
+    await refresh();
+    cancelling=false;
+    updateCancel(last);
+  }
+}
+for(const btn of cancelButtons)btn.addEventListener('click',cancelPassage);
 $('resetSim').addEventListener('click',async()=>{if(confirm('確定重設模擬感測器與閘門？進出紀錄不會刪除。')){if(await change('/api/sim/reset',{}))simFeedback('已重設感測器，保留已配對的車格。');}});
 $('resetAllSim').addEventListener('click',async()=>{
   if(!confirm('⚠ 確定清空所有模擬資料？\n這會永久刪除進出紀錄、系統事件、自訂白名單，並恢復預設十組示範車牌。此操作無法復原。'))return;
