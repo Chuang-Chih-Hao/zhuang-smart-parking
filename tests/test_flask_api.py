@@ -100,3 +100,37 @@ def test_sim_complete_passage_api_creates_entry_and_exit(client):
     assert result['direction']=='EXIT'
     assert client.get('/api/records',headers=headers).json['items'][0]['left_at'] is not None
     assert client.get('/api/status',headers=headers).json['active_visits']==0
+
+def test_usb_access(client):
+    for url in ('/api/usb','/api/usb/history'):
+        assert client.get(url).status_code==401
+    assert client.post('/api/usb/sync',json={}).status_code==401
+    headers=authenticate(client)
+    for name in ('control','plate','match'):
+        assert client.post('/api/usb/'+name,json={}).status_code==403
+    assert client.post('/api/usb/control',headers=headers,json={'action':'OPEN'}).status_code==400
+    assert client.post('/api/sim/sensors',headers=headers,json={'sensor':'S','detected':True}).status_code==400
+
+def test_usb_revoke(client):
+    headers=authenticate(client)
+    client.post('/api/mode',json={'mode':'HARDWARE'},headers=headers)
+    dev={'Authorization':'Bearer test-device-token'}
+    data=dict(boot_id='testboot12',gate='CLOSED',sequence=1,
+              sensors=dict(P1=False,P2=False,P3=False,P4=False,A=True,B=False),
+              seed={'XYZ9876':dict(enabled=True,note='test')},
+              usb=dict(phase='WAIT',direction='-',ride='b'*20,plate='XYZ9876',passed=False,
+                       test=True,remote=False,version=''))
+    def sync():
+        r=client.post('/api/usb/sync',headers=dev,json=data)
+        assert r.status_code==200,r.json
+        data['sequence']+=1
+        return r.json
+    data['usb']['version']=sync()['version']
+    sync()
+    cmd=dict(ride='b'*20,action='OPEN',plate='XYZ9876')
+    assert client.post('/api/usb/control',headers=headers,json=cmd).status_code==200
+    assert client.post('/api/usb/plate',headers=headers,json=dict(plate='XYZ9876',enabled=False)).status_code==200
+    assert sync()['command'] is None
+    assert client.post('/api/usb/control',headers=headers,json=cmd).status_code==400
+    assert client.get('/api/usb/history').json['items']==[]
+    assert 'XYZ' not in client.get('/api/public/status').text

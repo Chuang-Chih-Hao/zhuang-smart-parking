@@ -6,7 +6,7 @@ from sqlalchemy import create_engine, delete, func, select
 from sqlalchemy.orm import Session, sessionmaker
 from .models import Base, SystemState, Plate, Visit, Event, DeviceCommand, utcnow
 
-SENSOR_KEYS = ('P1', 'P2', 'P3', 'P4', 'A', 'B', 'S')
+SENSOR_KEYS = ('P1', 'P2', 'P3', 'P4', 'A', 'B')
 CAPACITY = 4
 PASSAGE_TIMEOUT_SECONDS = 50
 PERMIT_SECONDS = 90
@@ -34,7 +34,7 @@ def normal_plate(raw):
 
 
 class ParkingController:
-    def __init__(self, database_url, seed_demo=False):
+    def __init__(self, database_url, seed_demo=False, hardware=False):
         self.lock = threading.RLock()  # Single Gunicorn worker; DB is the source of truth.
         if database_url.startswith('postgres://'):
             database_url = database_url.replace('postgres://', 'postgresql+psycopg://', 1)
@@ -46,8 +46,10 @@ class ParkingController:
         with self.Session.begin() as db:
             st = db.get(SystemState, 1)
             if not st:
-                st = SystemState(id=1, mode='SIM', gate='CLOSED', sensors={k: False for k in SENSOR_KEYS})
+                st = SystemState(id=1, mode='HARDWARE' if hardware else 'SIM', gate='UNKNOWN' if hardware else 'CLOSED', sensors={k: False for k in SENSOR_KEYS})
                 db.add(st)
+            if 'S' in (st.sensors or {}):
+                st.sensors={k:bool(st.sensors.get(k)) for k in SENSOR_KEYS}
             # Supply five example plates in simulation, including existing databases.
             # Never re-enable a plate that an administrator has explicitly disabled.
             if st.mode == 'SIM':
@@ -87,7 +89,7 @@ class ParkingController:
             st.alert = '通行授權已過期，請重新辨識車牌'
             self.event(db, 'EXPIRED', st.alert)
         if st.phase in ('WAIT_SECOND', 'CROSSING', 'ALERT') and st.started_at and (now-st.started_at).total_seconds() > (SIM_PASSAGE_TIMEOUT_SECONDS if st.mode=='SIM' else PASSAGE_TIMEOUT_SECONDS):
-            if not st.sensors['A'] and not st.sensors['B'] and not st.sensors['S']:
+            if not st.sensors['A'] and not st.sensors['B']:
                 self.event(db, 'TIMEOUT', '通道流程超時，已清除未完成的通行事件')
                 self.clear_passage(st)
             else:
@@ -108,7 +110,7 @@ class ParkingController:
                 'direction': st.passage_direction, 'phase': st.phase,
                 'permit_plate': st.permit_plate, 'last_plate': st.last_plate,
                 'alert': st.alert, 'capacity': CAPACITY, 'occupied': occupied,
-                'active_visits': active, 'available': CAPACITY-used,
+                'active_visits': active, 'available': CAPACITY-(occupied if st.mode=='HARDWARE' else used),
                 'device_online': connected, 'device_last_seen': stamp(st.device_last_seen),
                 'mismatch': (occupied != active),
                 'events': [{'id': x.id, 'kind': x.kind, 'message': x.message, 'at': stamp(x.created_at)} for x in events],
@@ -159,7 +161,7 @@ class ParkingController:
             st=db.get(SystemState,1)
             if st.mode == mode:
                 return
-            if st.gate != 'CLOSED' or st.sensors.get('A') or st.sensors.get('B') or st.sensors.get('S'):
+            if st.gate != 'CLOSED' or st.sensors.get('A') or st.sensors.get('B'):
                 raise ValueError('切換前必須確認閘門關閉、通道安全且無車輛')
             st.mode=mode
             st.sensors={k:False for k in SENSOR_KEYS}
@@ -222,16 +224,12 @@ class ParkingController:
                         self.event(db,'ALERT',st.alert)
             elif st.phase == 'CROSSING' and not st.sensors['A'] and not st.sensors['B']:
                 self.finish_crossing(db,st)
-            elif st.phase == 'ALERT' and not st.sensors['A'] and not st.sensors['B'] and not st.sensors['S']:
+            elif st.phase == 'ALERT' and not st.sensors['A'] and not st.sensors['B']:
                 self.clear_passage(st)
-        if key=='S' and detected:
-            self.event(db,'SAFETY','防夾安全區偵測到障礙物：禁止關閉')
         self.event(db,'SENSOR',f'{key}：{("偵測到物體" if detected else "已清空")}')
 
     def finish_crossing(self, db, st):
-        if not st.permit_plate or st.phase!='CROSSING' or st.sensors.get('S'):
-            if st.sensors.get('S'):
-                st.alert='安全區仍受阻，通行尚未確認'
+        if not st.permit_plate or st.phase!='CROSSING':
             return
         plate=st.permit_plate
         if st.passage_direction=='ENTRY':
@@ -261,7 +259,7 @@ class ParkingController:
                 raise ValueError('實體模式不允許網頁模擬感測器')
             self.expire(db,st)
             self.apply_sensor(db,st,key,detected)
-            if st.phase=='CROSSING' and not st.sensors['A'] and not st.sensors['B'] and not st.sensors['S']:
+            if st.phase=='CROSSING' and not st.sensors['A'] and not st.sensors['B']:
                 self.finish_crossing(db,st)
 
     def complete_sim_passage(self):
@@ -282,8 +280,6 @@ class ParkingController:
                     or not st.permit_expires
                     or st.permit_expires < utcnow()):
                 raise ValueError('請先觸發方向感測器、驗證白名單車牌並開閘')
-            if st.sensors.get('S'):
-                raise ValueError('防夾感測器 S 有障礙物，禁止完成通行')
             allowed = db.scalar(select(Plate.id).where(
                 Plate.plate == st.permit_plate, Plate.enabled.is_(True)))
             if not allowed:
@@ -355,8 +351,8 @@ class ParkingController:
                 if not st.first_sensor or not st.sensors.get(st.first_sensor):
                     raise ValueError('方向感測器已清空，請重新偵測車輛後再驗證')
             else:
-                if any(st.sensors.get(k) for k in ('A','B','S')):
-                    raise ValueError('A / B / S 尚有物體，禁止關閉閘門')
+                if any(st.sensors.get(k) for k in ('A','B')):
+                    raise ValueError('A / B 尚有物體，禁止關閉閘門')
                 if st.phase=='CROSSING':
                     raise ValueError('通行尚未完成，禁止關閉閘門')
             if st.mode=='SIM':
@@ -440,7 +436,7 @@ class ParkingController:
             st.device_last_seen=utcnow()
             self.expire(db,st)
             self.apply_sensor(db,st,key,detected)
-            if st.phase=='CROSSING' and not st.sensors['A'] and not st.sensors['B'] and not st.sensors['S']:
+            if st.phase=='CROSSING' and not st.sensors['A'] and not st.sensors['B']:
                 self.finish_crossing(db,st)
             return {'accepted':True}
 

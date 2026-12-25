@@ -7,6 +7,8 @@ from pathlib import Path
 from flask import Flask, jsonify, redirect, render_template, request, session, url_for
 from dotenv import load_dotenv
 from parking.core import ParkingController
+from parking.usb import install, Crossing, Device, SystemState, fresh
+from sqlalchemy import select
 
 load_dotenv()
 ROOT = Path(__file__).resolve().parent
@@ -34,7 +36,8 @@ def create_app(test_config=None):
     app.config.update(SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE='Lax', MAX_CONTENT_LENGTH=16*1024)
     if app.config['DATABASE_URL'].startswith('sqlite'):
         (ROOT / 'instance').mkdir(exist_ok=True)
-    controller = ParkingController(app.config['DATABASE_URL'], seed_demo=app.config['SEED_DEMO'])
+    controller = ParkingController(app.config['DATABASE_URL'], seed_demo=app.config['SEED_DEMO'],
+                                   hardware=app.config['APP_ENV']=='production' and not app.testing)
     app.extensions['parking_controller'] = controller
 
     def is_admin():
@@ -134,7 +137,17 @@ def create_app(test_config=None):
     @app.get('/api/status')
     @protect
     def status():
-        return jsonify(controller.status())
+        s=controller.status()
+        if s['mode']=='HARDWARE':
+            with controller.lock,controller.Session() as db:
+                dev=db.get(Device,1)
+                if dev and fresh(db.get(SystemState,1),dev):
+                    v=dev.current
+                    s.update(phase=v['phase'],direction={'IN':'ENTRY','OUT':'EXIT'}.get(v['direction']),
+                             last_plate=v['plate'],permit_plate=v['plate'] if v['remote'] else None)
+                s.update(active_visits=sum(1 for r in db.scalars(select(Crossing)) if
+                        r.data['direction']=='IN' and not r.data.get('paired') and not r.data['test']),mismatch=False)
+        return jsonify(s)
 
     @app.get('/api/plates')
     @protect
@@ -198,6 +211,8 @@ def create_app(test_config=None):
     @app.post('/api/gate/<action>')
     @protect
     def gate(action):
+        if controller.status()['mode']=='HARDWARE':
+            raise ValueError('請使用綁定本次辨識結果的 USB 控制')
         if action not in ('open','close'):
             raise ValueError('不支援的閘門操作')
         # Bind the opening command to the plate currently shown in the UI.
@@ -230,6 +245,7 @@ def create_app(test_config=None):
     def camera_recognize():
         return jsonify(ok=True,**controller.authorize(payload().get('plate')))
 
+    install(app,controller,protect,device_protect,payload)
     return app
 
 

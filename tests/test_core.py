@@ -9,7 +9,10 @@ from parking.core import ParkingController, DEFAULT_DEMO_PLATES
 def ctl():
     with tempfile.TemporaryDirectory() as d:
         c=ParkingController('sqlite:///'+str(Path(d)/'test.db'),seed_demo=True)
-        yield c
+        try:
+            yield c
+        finally:
+            c.engine.dispose()
 
 def step(c,key,value):
     c.sim_sensor(key,value)
@@ -55,7 +58,7 @@ def test_unlisted_plate_denied(ctl):
 def test_safety_blocks_closing(ctl):
     step(ctl,'A',True)
     auth_open(ctl,'ABC-1234')
-    step(ctl,'S',True)
+    step(ctl,'B',True)
     with pytest.raises(ValueError,match='禁止關閉'):
         ctl.gate_action('CLOSE')
 
@@ -207,11 +210,10 @@ def test_one_click_sim_needs_authorization_open_gate_and_clear_safety(ctl):
     with pytest.raises(ValueError,match='開閘'):
         ctl.complete_sim_passage()
     ctl.gate_action('OPEN')
-    step(ctl,'S',True)
-    with pytest.raises(ValueError,match='防夾'):
-        ctl.complete_sim_passage()
+    with pytest.raises(ValueError):
+        step(ctl,'S',True)
     assert ctl.status()['active_visits']==0
-    step(ctl,'S',False)
+    assert set(ctl.status()['sensors'])=={'A','B','P1','P2','P3','P4'}
     ctl.complete_sim_passage()
     assert ctl.status()['active_visits']==1
 

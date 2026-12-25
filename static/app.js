@@ -1,7 +1,7 @@
 'use strict';
 const $ = id => document.getElementById(id);
 const csrf = document.querySelector('meta[name="csrf-token"]').content;
-const sensorNames = {P1:'P1 車位',P2:'P2 車位',P3:'P3 車位',P4:'P4 車位',A:'A 外側',B:'B 內側',S:'S 防夾'};
+const sensorNames = {P1:'P1 車位',P2:'P2 車位',P3:'P3 車位',P4:'P4 車位',A:'A 外側',B:'B 內側'};
 const titles = {overview:'即時總覽',passage:'通道監控',sim:'感測器模擬',vehicles:'車牌白名單',records:'進出紀錄',settings:'系統設定'};
 let last = null;
 let currentPage = 'overview';
@@ -26,13 +26,14 @@ function duration(total) { const n=Math.max(0,Math.floor(total)); const h=Math.f
 const setText=(id,v)=>$(id).textContent=v;
 function paint(s) {
   last = s;
+  paintUsb(s);
   setText('modeBadge',s.mode==='SIM'?'◈ 模擬模式':s.device_online?'● ESP32 已連線':'● ESP32 離線');
   $('modeBadge').className='pill '+(s.mode==='SIM'?'sim':s.device_online?'good':'bad');
   setText('totalSpaces',s.capacity);setText('available',s.available);setText('occupied',s.occupied);setText('activeVisits',s.active_visits);
   setText('syncInfo',s.mode==='SIM'?'● 模擬資料':s.device_online?'● 實體即時資料':'● 硬體離線，資料可能過期');
   setText('gateDiagram','閘門：'+gateLabel(s.gate));setText('gateState',gateLabel(s.gate));
   setText('deviceState',s.mode==='SIM'?'模擬中':s.device_online?'已連線':'離線');
-  for (const key of ['A','B','S']) {const el=$('state'+key);el.textContent=s.sensors[key]?'偵測到物體':'安全／未觸發';el.className=s.sensors[key]?'status-danger':'status-good';}
+  for (const key of ['A','B']) {const el=$('state'+key);el.textContent=s.sensors[key]?'偵測到物體':'未觸發';el.className=s.sensors[key]?'status-danger':'status-good';}
   document.querySelectorAll('.space').forEach(el=>{const key=el.dataset.sensor, busy=s.sensors[key]; el.classList.toggle('busy',busy);el.classList.toggle('empty-space',!busy);el.disabled=s.mode!=='SIM';el.querySelector('.space-state').textContent=busy?'已占用':'空車位';});
   $('mismatch').classList.toggle('hidden',!s.mismatch);
   setText('phaseBadge',s.phase);setText('passDirection',s.direction==='ENTRY'?'進場 A → B':s.direction==='EXIT'?'離場 B → A':'尚未判定');
@@ -47,7 +48,7 @@ function paint(s) {
   $('gateOpen').disabled=!unlocked;
   $('completeSimPassage').disabled=!(s.mode==='SIM' && s.gate==='OPEN' &&
     ['WAIT_SECOND','CROSSING'].includes(s.phase) && !!s.permit_plate &&
-    s.permit_plate===$('passPlate').value.trim().toUpperCase() && !s.sensors.S);
+    s.permit_plate===$('passPlate').value.trim().toUpperCase());
   const lock=$('gateLockNotice');
   lock.classList.toggle('hidden',unlocked || s.gate==='OPEN');
   lock.textContent=s.phase==='IDLE'?'🔒 請先觸發 A 或 B，再完成白名單驗證。':'🔒 尚未通過白名單驗證，或輸入車牌與授權不一致：禁止開閘。';
@@ -57,8 +58,8 @@ function phaseLabel(p) {return ({IDLE:'等待車輛',WAIT_SECOND:'等待驗證�
 async function refresh() {try{paint(await api('/api/status'));}catch(err){if(!String(err).includes('登入'))showToast('狀態更新失敗：'+err.message,true);}}
 async function change(url,body,method='POST') {try {const result=await api(url,method,body);await refresh();return result;}catch(err){showToast(err.message,true);return null;}}
 function showPage(page) {currentPage=page;document.querySelectorAll('.page').forEach(el=>el.classList.toggle('active',el.id==='page-'+page));document.querySelectorAll('.nav-item').forEach(el=>el.classList.toggle('active',el.dataset.page===page));setText('pageTitle',titles[page]);document.querySelector('.sidebar').classList.remove('open');if(page==='vehicles')refreshPlates();if(page==='records')refreshRecords();}
-async function refreshPlates(){try{const {items}=await api('/api/plates');$('platesTable').innerHTML=items.length?items.map(p=>`<tr><td class="mono">${escapeHtml(p.plate)}</td><td>${escapeHtml(p.note||'—')}</td><td><span class="table-pill ${p.enabled?'green-pill':'gray-pill'}">${p.enabled?'已啟用':'停用'}</span></td><td>${p.enabled?`<button class="tiny danger" data-remove="${escapeHtml(p.plate)}">停用</button>`:'—'}</td></tr>`).join(''):'<tr><td colspan="4" class="empty">尚未建立車牌</td></tr>';}catch(err){showToast(err.message,true);}}
-async function refreshRecords(){try{const {items}=await api('/api/records');$('recordsTable').innerHTML=items.length?items.map(r=>`<tr><td class="mono">${escapeHtml(r.plate)}</td><td>${dateText(r.entered_at)}</td><td>${dateText(r.left_at)}</td><td>${duration(r.duration_seconds)}</td><td><span class="table-pill ${r.left_at?'gray-pill':'green-pill'}">${r.left_at?'已離場':'在場中'}</span></td></tr>`).join(''):'<tr><td colspan="5" class="empty">目前沒有任何進出紀錄</td></tr>';}catch(err){showToast(err.message,true);}}
+async function refreshPlates(){if(last?.mode==='HARDWARE')return hardwarePlates();try{const {items}=await api('/api/plates');$('platesTable').innerHTML=items.length?items.map(p=>`<tr><td class="mono">${escapeHtml(p.plate)}</td><td>${escapeHtml(p.note||'—')}</td><td><span class="table-pill ${p.enabled?'green-pill':'gray-pill'}">${p.enabled?'已啟用':'停用'}</span></td><td>${p.enabled?`<button class="tiny danger" data-remove="${escapeHtml(p.plate)}">停用</button>`:'—'}</td></tr>`).join(''):'<tr><td colspan="4" class="empty">尚未建立車牌</td></tr>';}catch(err){showToast(err.message,true);}}
+async function refreshRecords(){if(last?.mode==='HARDWARE')return hardwareRecords();try{const {items}=await api('/api/records');$('recordsTable').innerHTML=items.length?items.map(r=>`<tr><td class="mono">${escapeHtml(r.plate)}</td><td>${dateText(r.entered_at)}</td><td>${dateText(r.left_at)}</td><td>${duration(r.duration_seconds)}</td><td><span class="table-pill ${r.left_at?'gray-pill':'green-pill'}">${r.left_at?'已離場':'在場中'}</span></td></tr>`).join(''):'<tr><td colspan="5" class="empty">目前沒有任何進出紀錄</td></tr>';}catch(err){showToast(err.message,true);}}
 for(const [key,label] of Object.entries(sensorNames)) {const btn=document.createElement('button');btn.type='button';btn.className='sensor-toggle';btn.dataset.sensor=key;btn.innerHTML=`<span class="sensor-title">${label}</span><span class="sensor-indicator">未觸發</span>`;btn.addEventListener('click',()=>toggleSensor(key));$('sensorButtons').append(btn);}
 async function toggleSensor(sensor){if(!last||last.mode!=='SIM')return;const next=!last.sensors[sensor];await change('/api/sim/sensors',{sensor,detected:next});}
 document.querySelectorAll('.space').forEach(el=>el.addEventListener('click',()=>toggleSensor(el.dataset.sensor)));
@@ -81,10 +82,72 @@ $('resetAllSim').addEventListener('click',async()=>{
   const result=await change('/api/sim/reset-all',{confirmation:'RESET_SIM_ALL'});
   if(result){$('passPlate').value='';await refreshPlates();await refreshRecords();showToast('已清空所有模擬資料，並恢復預設五組白名單');}
 });
-$('addPlateForm').addEventListener('submit',async e=>{e.preventDefault();const r=await change('/api/plates',{plate:$('newPlate').value,note:$('plateNote').value});if(r){$('newPlate').value='';$('plateNote').value='';refreshPlates();showToast('已儲存車牌白名單');}});
-$('platesTable').addEventListener('click',async e=>{const plate=e.target.dataset.remove;if(plate&&confirm(`確定停用 ${plate}？`)){const r=await change('/api/plates/'+encodeURIComponent(plate),undefined,'DELETE');if(r)refreshPlates();}});
+$('addPlateForm').addEventListener('submit',async e=>{e.preventDefault();const r=await change(last?.mode==='HARDWARE'?'/api/usb/plate':'/api/plates',{enabled:true,plate:$('newPlate').value,note:$('plateNote').value});if(r){$('newPlate').value='';$('plateNote').value='';refreshPlates();showToast('已儲存車牌白名單');}});
+$('platesTable').addEventListener('click',async e=>{const plate=e.target.dataset.remove;if(plate&&confirm(`確定停用 ${plate}？`)){const r=last?.mode==='HARDWARE'?await change('/api/usb/plate',{plate,enabled:false}):await change('/api/plates/'+encodeURIComponent(plate),undefined,'DELETE');if(r)refreshPlates();}});
 $('refreshRecords').addEventListener('click',refreshRecords);
 document.querySelectorAll('.mode-choice').forEach(el=>el.addEventListener('click',async()=>{if(!last||el.dataset.mode===last.mode)return;if(confirm('切換模式前請確認閘門已關閉且通道清空。確定切換？')){await change('/api/mode',{mode:el.dataset.mode});}}));
 $('logout').addEventListener('click',async()=>{try{await api('/logout','POST');window.location.assign('/login');}catch(err){showToast(err.message,true);}});
 function clock(){setText('clock',new Date().toLocaleTimeString('zh-TW',{hour12:false}));}
-clock();setInterval(clock,1000);refresh();setInterval(refresh,2000);
+clock();setInterval(clock,1000);setInterval(refresh,1500);
+
+let usb=null, lastVersion='', historyView='';
+const fmt=p=>p?p.slice(0,3)+'-'+p.slice(3):'未辨識';
+function paintUsb(s){
+  const hw=s.mode==='HARDWARE';
+  $('usbDesk').hidden=!hw;
+  for(const el of [$('simPlate'),$('authorize').parentElement,$('completeSimPassage').parentElement.nextElementSibling,$('gateLockNotice')]){
+    el.style.display=hw?'none':'';
+  }
+  $('usbHistory').hidden=!hw;
+  $('recordsTable').closest('.panel').hidden=hw;
+  if(!hw){usb=null;setText('usbSync','');return;}
+  if(currentPage==='records')hardwareRecords();
+  api('/api/usb').then(u=>{
+    if(last!==s)return;
+    usb=u;
+    const v=u.current;
+    setText('usbMode',!u.online?'USB 離線':v.test?'測試模式 · 模擬攝影機，閘桿會實際動作':'實體攝影機');
+    setText('usbRead',(v.phase||'等待回報')+' · '+fmt(v.plate)+' · '+(u.pending?'命令處理中':v.passed?'已通過對側':''));
+    setText('usbSync',!u.online?'裝置離線':u.synced?'ESP32 已確認白名單':'等待 ESP32 同步名單');
+    $('usbOpen').disabled=!(u.online && !u.pending && u.synced && v.phase==='WAIT' && u.plates[v.plate]?.enabled && s.available>0 && s.sensors.A && !s.sensors.B);
+    $('usbClose').disabled=!(u.online && !u.pending && v.remote && v.phase==='OPEN' && v.passed && !s.sensors.A && !s.sensors.B);
+    if(currentPage==='vehicles' && lastVersion!==JSON.stringify(u.plates))hardwarePlates(u);
+    const ack=s.events.find(e=>e.kind==='USB'||e.kind==='COMMAND');
+    if(ack)setText('usbResponse',dateText(ack.at)+' · '+ack.message);
+  }).catch(()=>{usb=null;$('usbOpen').disabled=$('usbClose').disabled=true;setText('usbMode','連線中斷');});
+}
+for(const [id,action] of [['usbOpen','OPEN'],['usbClose','CLOSE']]){
+  $(id).onclick=async()=>{
+    if(!usb?.online)return;
+    const {plate,ride}=usb.current;
+    if(!confirm(action==='OPEN'?'確認現場有人看管，為 '+fmt(plate)+' 開閘？':'確認整條車道及閘桿範圍都已清空？'))return;
+    $(id).disabled=true;
+    const r=await change('/api/usb/control',{plate,ride,action});
+    if(r)showToast('已送出，請等候板端回報');
+  };
+}
+async function hardwarePlates(u){
+  try{
+    u=u||await api('/api/usb');lastVersion=JSON.stringify(u.plates);
+    $('platesTable').innerHTML=Object.entries(u.plates).map(([p,x])=>'<tr><td>'+escapeHtml(fmt(p))+'</td><td>'+escapeHtml(x.note)+'</td><td>'+(x.enabled?'啟用':'停用')+'</td><td>'+(x.enabled?'<button class="tiny danger" data-remove="'+escapeHtml(p)+'">停用</button>':'輸入車號可重新啟用')+'</td></tr>').join('')||'<tr><td colspan="4">等待設備初始化</td></tr>';
+  }catch(e){showToast(e.message,true);}
+}
+async function hardwareRecords(){
+  try{
+    const {items}=await api('/api/usb/history');
+    const sig=JSON.stringify(items);
+    if(sig===historyView)return;
+    historyView=sig;
+    const options=r=>items.filter(x=>x.direction==='IN'&&!x.paired&&x.test===r.test&&x.at<=r.at).map(x=>'<option value="'+x.key+'">'+escapeHtml(fmt(x.plate))+' '+dateText(x.at)+'</option>').join('');
+    $('usbHistory').innerHTML='<div class="table-wrap"><table><thead><tr><th>時間</th><th>方向</th><th>車牌</th><th>來源</th><th>配對</th></tr></thead><tbody>'+items.map(r=>'<tr><td>'+dateText(r.at)+'</td><td>'+(r.direction==='IN'?'進場':'離場')+'</td><td>'+escapeHtml(fmt(r.plate))+'</td><td>'+(r.test?'測試':'實體')+'</td><td>'+(r.paired?'已配對 · '+dateText(items.find(x=>x.key===r.paired)?.at):r.direction==='IN'?'待確認離場':'<select aria-label="選擇進場車牌"><option value="">未確認</option>'+options(r)+'</select> <button class="tiny" data-pair="'+r.key+'">確認配對</button>')+'</td></tr>').join('')+'</tbody></table></div>'+(items.length?'':'尚無完成通行紀錄');
+  }catch(e){showToast(e.message,true);}
+}
+$('usbHistory').onclick=async e=>{
+  const exit=e.target.dataset.pair;
+  if(!exit)return;
+  const sel=e.target.previousElementSibling;
+  if(sel.value && confirm('確認此離場對應 '+sel.selectedOptions[0].text+'？')){
+    await change('/api/usb/match',{entry:sel.value,exit});await hardwareRecords();
+  }
+};
+refresh();
